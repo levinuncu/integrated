@@ -10,6 +10,17 @@ services:
       VIDEO_RELAY_HOST: ${VIDEO_RELAY_HOST:-media-server}
       VIDEO_RELAY_PORT: ${VIDEO_RELAY_PORT:-5006}
 
+  result-receiver:
+    build:
+      context: ./result-receiver
+      dockerfile: ./build/Dockerfile
+    ports:
+      - "5005:5005/udp"
+    volumes:
+      - ./data/imr_records:/records
+    environment:
+      PORT: ${PORT:-5005}    
+
   media-server:
     image: bluenviron/mediamtx:1.21.3
     volumes:

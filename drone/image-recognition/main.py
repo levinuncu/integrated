@@ -16,6 +16,10 @@ import numpy as np
 import torch
 import zmq
 
+from uuid import uuid4
+
+from result_sender import ResultSender
+
 from detector import PersonDetector, create_record, load_model
 from frame_wire import TOPIC, FrameMessage, decode_message
 from image_posture import ImagePostureClassifier
@@ -158,6 +162,14 @@ def main() -> None:
         args.keep_records,
     )
 
+    result_sender = ResultSender(
+        records=records,
+        address=(
+            f"tcp://{os.getenv('RESULT_RECEIVER_HOST', 'host.docker.internal')}:"
+            f"{os.getenv('RESULT_RECEIVER_PORT', '5005')}"
+        ),
+    )
+
     stop_requested = Event()
 
     signal.signal(
@@ -178,6 +190,8 @@ def main() -> None:
     previous_detection_at = None
 
     try:
+        result_sender.start()
+
         while not stop_requested.is_set():
             try:
                 parts = subscriber.recv_multipart()
@@ -211,6 +225,8 @@ def main() -> None:
             # Classify the posture of each detected person.
             image_posture.apply(image, record)
 
+            record["record_id"] = uuid4().hex
+
             # Save the results in the local ring buffer.
             records.append(record)
 
@@ -240,6 +256,7 @@ def main() -> None:
             )
 
     finally:
+        result_sender.close()
         subscriber.close(linger=0)
         context.term()
 

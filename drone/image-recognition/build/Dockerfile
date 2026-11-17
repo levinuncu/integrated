@@ -17,6 +17,6 @@ COPY requirements-posture.txt prepare_posture.py ./
 RUN pip install --no-cache-dir -r requirements-posture.txt
 
 COPY detector.py dfire.yaml frame_wire.py \
-     image_posture.py main.py record_buffer.py ./
+     image_posture.py main.py record_buffer.py result_sender.py ./
 
 CMD ["python3", "main.py", "--output-dir", "/app/data/imr_records"]
