@@ -34,7 +34,6 @@ def parse_args() -> argparse.Namespace:
         help="ZeroMQ address of the camera pipeline",
     )
     parser.add_argument("--confidence", type=float, default=0.5)
-    parser.add_argument("--interval", type=float, default=1.0)
     parser.add_argument("--keep-records", type=int, default=600)
     parser.add_argument("--pose", action="store_true")
     parser.add_argument("--track", action="store_true")
@@ -51,8 +50,6 @@ def parse_args() -> argparse.Namespace:
 
     if not 0 < args.confidence <= 1:
         parser.error("--confidence must be in (0, 1)")
-    if not isfinite(args.interval) or args.interval <= 0:
-        parser.error("--interval must be finite and positive")
     if args.keep_records <= 0:
         parser.error("--keep-records must be positive")
     if not isfinite(args.posture_margin) or not 0 <= args.posture_margin <= 2:
@@ -157,7 +154,6 @@ def main() -> None:
     print(f"Connected to ZeroMQ publisher: {args.address}", flush=True)
     print(f"Saving detection records to: {records.path}", flush=True)
 
-    next_detection_at = 0.0
     previous_detection_at = None
 
     try:
@@ -175,18 +171,11 @@ def main() -> None:
                 print(f"Invalid AI frame: {error}", flush=True)
                 continue
 
-            started_at = perf_counter()
-
-            if started_at < next_detection_at:
-                continue
-
             try:
                 image = to_bgr_image(frame)
             except ValueError as error:
                 print(f"Invalid RGB data: {error}", flush=True)
                 continue
-
-            next_detection_at = started_at + args.interval
 
             # Detect people in the received RGB image.
             result = detector.detect(image)
