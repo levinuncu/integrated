@@ -21,6 +21,8 @@ from frame_wire import TOPIC, FrameMessage, decode_message
 from image_posture import ImagePostureClassifier
 from record_buffer import RecordBuffer
 
+from detector import MODEL_DIR, PersonDetector, create_record, load_model
+from image_posture import MODEL_PATH, ImagePostureClassifier
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -60,12 +62,27 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def download_models() -> None:
-    """Download YOLO weights and prepare the drone posture model."""
-    load_model(download=True)
-    load_model(pose=True, download=True)
+def ensure_models(pose: bool, download_all: bool = False) -> None:
+    """Download and prepare only missing model weights."""
 
-    print("YOLO models are ready.", flush=True)
+    required_models = (False, True) if download_all else (pose,)
+
+    for use_pose in required_models:
+        name = "yolo26n-pose.pt" if use_pose else "yolo26n.pt"
+        model_path = MODEL_DIR / name
+
+        if model_path.is_file():
+            print(f"Using existing model: {model_path}", flush=True)
+            continue
+
+        print(f"Downloading model: {name}", flush=True)
+        load_model(pose=use_pose, download=True)
+
+    if MODEL_PATH.is_file():
+        print(f"Using existing model: {MODEL_PATH}", flush=True)
+        return
+
+    print("Preparing MobileCLIP posture model...", flush=True)
 
     subprocess.run(
         [
@@ -77,7 +94,7 @@ def download_models() -> None:
         check=True,
     )
 
-    print("All models are ready.", flush=True)
+    print("All required models are ready.", flush=True)
 
 
 def create_subscriber(context: zmq.Context, address: str) -> zmq.Socket:
@@ -118,8 +135,12 @@ def main() -> None:
     torch.set_num_threads(args.threads)
     cv2.setNumThreads(1)
 
+    ensure_models(
+        pose=args.pose,
+        download_all=args.download_models,
+    )
+
     if args.download_models:
-        download_models()
         return
 
     image_posture = ImagePostureClassifier(

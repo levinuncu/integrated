@@ -24,6 +24,6 @@ services:
       dockerfile: ./build/Dockerfile
     volumes:
       - ./data/imr_records:/app/data/imr_records
+      - ./data/models:/app/models
     environment:
       CAMERA_FRAMES_ADDRESS: ${CAMERA_FRAMES_ADDRESS:-tcp://camera-pipeline:5555}
-    restart: unless-stopped
