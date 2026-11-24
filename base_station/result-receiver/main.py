@@ -1,12 +1,16 @@
 
-"""Receive detection results and keep a persistent 10-minute buffer."""
+"""Receive AI results, store them and broadcast live detections."""
 
+import asyncio
+import json
 import os
 import signal
 from pathlib import Path
-from threading import Event
+from time import time_ns
 
+import websockets
 import zmq
+import zmq.asyncio
 
 from record_buffer import RecordBuffer
 
@@ -15,76 +19,88 @@ class ResultReceiver:
     def __init__(
         self,
         port: int = 5005,
+        websocket_port: int = 8765,
         keep_seconds: int = 600,
     ) -> None:
         self._port = port
-        self._stop_requested = Event()
+        self._websocket_port = websocket_port
+        self._stop_requested = asyncio.Event()
+        self._clients = set()
+
         self._records = RecordBuffer(
             directory=Path("/records"),
             keep_records=12000,
             keep_seconds=keep_seconds,
         )
 
-    def run(self) -> None:
-        signal.signal(signal.SIGINT, self._request_stop)
-        signal.signal(signal.SIGTERM, self._request_stop)
+    async def run(self) -> None:
+        self._register_stop_signals()
 
-        context = zmq.Context()
-        server = context.socket(zmq.REP)
+        context = zmq.asyncio.Context()
+        receiver = context.socket(zmq.REP)
 
-        server.setsockopt(zmq.RCVTIMEO, 500)
-        server.setsockopt(zmq.LINGER, 0)
-        server.bind(f"tcp://0.0.0.0:{self._port}")
-
-        print(
-            f"Receiving detection results on port {self._port}",
-            flush=True,
-        )
+        receiver.setsockopt(zmq.LINGER, 0)
+        receiver.bind(f"tcp://0.0.0.0:{self._port}")
 
         try:
-            while not self._stop_requested.is_set():
-                try:
-                    record = server.recv_json()
-                except zmq.Again:
-                    self._records.prune()
-                    continue
-                except ValueError:
-                    server.send_json({"accepted": False})
-                    continue
+            async with websockets.serve(
+                self._handle_browser,
+                "0.0.0.0",
+                self._websocket_port,
+            ):
+                print(
+                    f"ZeroMQ listening on :{self._port}, "
+                    f"WebSocket on :{self._websocket_port}",
+                    flush=True,
+                )
 
-                response = self._store_record(record)
-                server.send_json(response)
+                await self._receive_results(receiver)
 
         finally:
-            server.close(linger=0)
+            receiver.close(linger=0)
             context.term()
 
-    def _store_record(self, record: dict) -> dict:
+    async def _receive_results(self, receiver: zmq.asyncio.Socket) -> None:
+        while not self._stop_requested.is_set():
+            if not await receiver.poll(timeout=500):
+                self._records.prune()
+                continue
+
+            try:
+                record = await receiver.recv_json()
+            except (ValueError, TypeError):
+                await receiver.send_json({"accepted": False})
+                continue
+
+            response, is_new = self._store_record(record)
+
+            # Acknowledge after the record has been persisted.
+            await receiver.send_json(response)
+
+            if is_new and self._is_recent(record):
+                self._broadcast(record)
+
+    def _store_record(self, record: object) -> tuple[dict, bool]:
         if not isinstance(record, dict):
-            return {"accepted": False}
+            return {"accepted": False}, False
 
         record_id = record.get("record_id")
+        timestamp_ns = record.get("timestamp_ns")
 
         if (
             not isinstance(record_id, str)
             or not record_id
-            or not isinstance(record.get("timestamp_ns"), int)
+            or type(timestamp_ns) is not int
         ):
-            return {
-                "accepted": False,
-                "record_id": record_id,
-            }
+            return {"accepted": False, "record_id": record_id}, False
 
         if self._records.contains_id(record_id):
-            return {
-                "accepted": True,
-                "record_id": record_id,
-            }
+            return {"accepted": True, "record_id": record_id}, False
 
         try:
             saved = self._records.append(record)
-        except OSError as error:
-            print(f"Cannot save result: {error}", flush=True)
+        except (OSError, ValueError, TypeError) as error:
+            print(f"Failed to save result: {error}", flush=True)
             saved = False
 
         if saved:
@@ -94,20 +110,48 @@ class ResultReceiver:
                 flush=True,
             )
 
-        return {
-            "accepted": saved,
-            "record_id": record_id,
-        }
+        return {"accepted": saved, "record_id": record_id}, saved
 
-    def _request_stop(self, *_args) -> None:
-        self._stop_requested.set()
+    async def _handle_browser(self, websocket) -> None:
+        self._clients.add(websocket)
+
+        try:
+            await websocket.wait_closed()
+        finally:
+            self._clients.discard(websocket)
+
+    def _broadcast(self, record: dict) -> None:
+        if self._clients:
+            websockets.broadcast(
+                self._clients,
+                json.dumps(record, allow_nan=False),
+            )
+
+    @staticmethod
+    def _is_recent(record: dict) -> bool:
+        # Old results recovered after a WLAN outage belong in storage,
+        # but should not appear as current detections.
+        age_ns = time_ns() - record["timestamp_ns"]
+        return -5_000_000_000 <= age_ns <= 5_000_000_000
+
+    def _register_stop_signals(self) -> None:
+        loop = asyncio.get_running_loop()
+
+        for stop_signal in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(
+                stop_signal,
+                self._stop_requested.set,
+            )
 
 
 def main() -> None:
-    ResultReceiver(
+    receiver = ResultReceiver(
         port=int(os.getenv("RESULT_PORT", "5005")),
+        websocket_port=int(os.getenv("RESULT_WEBSOCKET_PORT", "8765")),
         keep_seconds=int(os.getenv("RESULT_KEEP_SECONDS", "600")),
-    ).run()
+    )
+
+    asyncio.run(receiver.run())
 
 
 if __name__ == "__main__":

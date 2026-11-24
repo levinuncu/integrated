@@ -15,11 +15,25 @@ services:
       context: ./result-receiver
       dockerfile: ./build/Dockerfile
     ports:
-      - "5005:5005/udp"
+      - "5005:5005/tcp"
+      - "8765:8765/tcp"
     volumes:
       - ./data/imr_records:/records
     environment:
-      PORT: ${PORT:-5005}    
+      RESULT_PORT: ${RESULT_PORT:-5005}    
+      RESULT_WEBSOCKET_PORT: ${RESULT_WEBSOCKET_PORT:-8765}   
+      RESULT_KEEP_SECONDS: ${RESULT_KEEP_SECONDS:-600}   
+
+  web-interface:
+    image: nginx:alpine
+    ports:
+      - "8080:80/tcp"
+    volumes:
+      - ./web-interface:/usr/share/nginx/html:ro
+    depends_on:
+      - media-server
+      - result-receiver
+    restart: unless-stopped
 
   media-server:
     image: bluenviron/mediamtx:1.21.3
