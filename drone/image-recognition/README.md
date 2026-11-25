@@ -1,5 +1,37 @@
 # Image Recognition Progress Plan
 
+## Overview
+
+```mermaid
+flowchart TD
+    A["Camera Frames"]
+    T["Thermal Frames"]
+
+    subgraph Models["Models"]
+        B["Person Detection<br/>YOLO26n"]
+        C["Fire Detection<br/>HomeFire / YOLO26n"]
+        D["Pose Estimation<br/>YOLO-Pose / PoseNet / MobileCLIP"]
+    end
+
+    A --> B
+    A --> C
+    A --> D
+    A --> E["Heat Source Estimation (TODO)"]
+    T --> E
+
+    B --> F["ONNX Runtime"]
+    C --> F
+    D --> F
+
+    F --> G["Records"]
+    E --> G
+
+    G --> H["Store Locally"]
+    G --> I["Send to Base Station"]
+    I --> J["Display"]
+    I --> K["Store"]
+```
+
 ## V1 - Setup, Basic Structure and Demo
 
 ### Basic Structure
@@ -207,3 +239,21 @@ Run from `drone/image-recognition` with `models/homefire_best.pt` and `models/po
 
 - `--confidence` filters all three classes; the demo default is `0.5`.
 - Add `--track` for person IDs. `--fire` cannot be combined with `--pose` (joint keypoints).
+
+## V4 - Smaller Raspberry Pi Runtime
+
+### Optional Posture Classification
+
+Posture classification remains enabled by default. Use `--no-posture` to skip
+MobileCLIP loading and inference; `models/posture.pt` is then not required:
+
+```bash
+python webcam_demo.py --no-posture
+python webcam_demo.py --fire --track --no-posture
+```
+
+Person detection, optional tracking, fire/smoke detection and YOLO body keypoints
+still work with their existing options. The preview omits posture labels when
+classification is disabled. JSON records keep `posture`, `posture_classification`
+and `posture_inference_ms` as `null` for the disabled classifier. PyTorch is still
+required by the current YOLO implementation.

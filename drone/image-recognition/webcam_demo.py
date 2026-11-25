@@ -16,7 +16,6 @@ os.environ["YOLO_AUTOINSTALL"] = "false"
 
 from detector import PersonDetector, create_record, load_model
 from frame_wire import FrameMessage, RgbFrame
-from image_posture import ImagePostureClassifier
 from record_buffer import RecordBuffer
 
 
@@ -51,8 +50,10 @@ class MockCamera:
         self._camera.release()
 
 
-def draw_posture_labels(preview: np.ndarray, record: dict) -> np.ndarray:
-    """Draw each accepted posture at its box; keep uncertain results unknown."""
+def draw_posture_labels(
+    preview: np.ndarray, record: dict, *, posture_enabled: bool = True
+) -> np.ndarray:
+    """Draw person boxes; include posture only when classification is enabled."""
     height, width = preview.shape[:2]
     font = cv2.FONT_HERSHEY_SIMPLEX
     for person in record["persons"]:
@@ -64,7 +65,8 @@ def draw_posture_labels(preview: np.ndarray, record: dict) -> np.ndarray:
         left, top, right, bottom = (round(value) for value in person["bbox_xyxy"])
         cv2.rectangle(preview, (left, top), (right, bottom), color, 2)
         identity = f"ID {person['id']} | " if person.get("id") is not None else ""
-        text = f"{identity}{posture} | det {person['confidence']:.2f}"
+        posture_text = f"{posture} | " if posture_enabled else ""
+        text = f"{identity}{posture_text}det {person['confidence']:.2f}"
         scale = 0.5
         (text_width, _), _ = cv2.getTextSize(text, font, scale, 1)
         scale *= min(1.0, max(1, width - 8) / max(1, text_width))
@@ -92,6 +94,8 @@ def parse_args() -> argparse.Namespace:
     model_mode.add_argument("--pose", action="store_true", help="Use YOLO26n-pose with body keypoints")
     model_mode.add_argument("--fire", action="store_true", help="Use homefire_best.pt for persons, smoke and fire")
     parser.add_argument("--track", action="store_true", help="Assign person IDs with ByteTrack")
+    parser.add_argument("--no-posture", action="store_true",
+                        help="Skip MobileCLIP posture classification; posture.pt is not needed")
     parser.add_argument("--posture-margin", type=float, default=0.01,
                         help="Minimum gap between CLIP cosine similarities (default: 0.01)")
     parser.add_argument("--threads", type=int, default=3, help="CPU inference threads (default: 3)")
@@ -132,8 +136,14 @@ def main() -> None:
         print("YOLO26n and YOLO26n-pose are ready in models/.")
         return
 
-    image_posture = ImagePostureClassifier(min_margin=args.posture_margin)
-    print("MobileCLIP2-S0 ready on CPU (offline).", flush=True)
+    image_posture = None
+    if args.no_posture:
+        print("Posture classification disabled.", flush=True)
+    else:
+        from image_posture import ImagePostureClassifier
+
+        image_posture = ImagePostureClassifier(min_margin=args.posture_margin)
+        print("MobileCLIP2-S0 ready on CPU (offline).", flush=True)
 
     # Check local model files before opening the webcam.
     # Sets up webcam demo
@@ -172,7 +182,12 @@ def main() -> None:
 
                 # Create record
                 record = create_record(result, rgb.frame_id, received_at_ns)
-                image_posture.apply(image, record)
+                if image_posture is not None:
+                    image_posture.apply(image, record)
+                else:
+                    for person in record["persons"]:
+                        person["posture_classification"] = None
+                    record["posture_inference_ms"] = None
                 records.append(record)
 
                 # Shows the webcam picture in the window
@@ -184,7 +199,9 @@ def main() -> None:
                     preview, status,
                     (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2,
                 )
-                cv2.imshow(window, draw_posture_labels(preview, record))
+                cv2.imshow(window, draw_posture_labels(
+                    preview, record, posture_enabled=not args.no_posture,
+                ))
 
             if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
                 break
