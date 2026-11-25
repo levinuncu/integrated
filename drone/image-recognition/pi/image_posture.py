@@ -10,8 +10,7 @@ from PIL import Image
 import torch
 
 
-MODEL_ID = "timm/MobileCLIP2-S0-OpenCLIP"
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "posture.pt"
+MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "posture.pt"
 
 
 def choose_posture(scores: dict[str, float], min_margin: float, min_similarity: float) -> dict:
@@ -57,7 +56,7 @@ class ImagePostureClassifier:
         if not isfinite(min_similarity) or not -1 <= min_similarity <= 1:
             raise ValueError("Minimum similarity must be finite and in [-1, 1]")
         if not model_path.is_file():
-            raise FileNotFoundError(f"Missing {model_path}. Run prepare_posture.py on a PC first.")
+            raise FileNotFoundError(f"Missing {model_path}. Run pc/prepare_models.py on the PC and copy models/ to the Pi.")
         metadata = {"metadata.json": b""}
         self.model = torch.jit.load(str(model_path), map_location="cpu", _extra_files=metadata).eval()
         config = json.loads(metadata["metadata.json"])

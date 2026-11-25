@@ -1,4 +1,5 @@
-# YOLO26 detection and pose estimation
+# Pi runtime (also used for webcam tests on a PC).
+# Person detection and tracking
 ultralytics>=8.4,<9
 
 # Image/video processing and numerical arrays

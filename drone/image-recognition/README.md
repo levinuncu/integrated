@@ -1,35 +1,14 @@
 # Image Recognition Progress Plan
 
+Current commands are in V4. V1-V3 document earlier versions.
+
 ## Overview
 
 ```mermaid
-flowchart TD
-    A["Camera Frames"]
-    T["Thermal Frames"]
-
-    subgraph Models["Models"]
-        B["Person Detection<br/>YOLO26n"]
-        C["Fire Detection<br/>HomeFire / YOLO26n"]
-        D["Pose Estimation<br/>YOLO-Pose / PoseNet / MobileCLIP"]
-    end
-
-    A --> B
-    A --> C
-    A --> D
-    A --> E["Heat Source Estimation (TODO)"]
-    T --> E
-
-    B --> F["ONNX Runtime"]
-    C --> F
-    D --> F
-
-    F --> G["Records"]
-    E --> G
-
-    G --> H["Store Locally"]
-    G --> I["Send to Base Station"]
-    I --> J["Display"]
-    I --> K["Store"]
+flowchart LR
+    A[Camera frames] --> B[YOLO person detection + ByteTrack]
+    B --> C[MobileCLIP posture]
+    C --> D[JSONL records]
 ```
 
 ## V1 - Setup, Basic Structure and Demo
@@ -240,20 +219,26 @@ Run from `drone/image-recognition` with `models/homefire_best.pt` and `models/po
 - `--confidence` filters all three classes; the demo default is `0.5`.
 - Add `--track` for person IDs. `--fire` cannot be combined with `--pose` (joint keypoints).
 
-## V4 - Smaller Raspberry Pi Runtime
+## V4 - New Fire Detection Model
 
-### Optional Posture Classification
+Person detection with YOLO26n, automatic tracking IDs and MobileCLIP posture.
+Only `models/yolo26n.pt` and `models/posture.pt` are needed on the Pi.
+Run all commands from `drone/image-recognition` in your Python environment.
 
-Posture classification remains enabled by default. Use `--no-posture` to skip
-MobileCLIP loading and inference; `models/posture.pt` is then not required:
+**PC setup (internet required):**
 
 ```bash
-python webcam_demo.py --no-posture
-python webcam_demo.py --fire --track --no-posture
+python -m pip install -r pc/requirements.txt
+python pc/prepare_models.py --viewpoint drone
 ```
+Use `--viewpoint generic` for webcam descriptions. Copy both model files to the Pi.
 
-Person detection, optional tracking, fire/smoke detection and YOLO body keypoints
-still work with their existing options. The preview omits posture labels when
-classification is disabled. JSON records keep `posture`, `posture_classification`
-and `posture_inference_ms` as `null` for the disabled classifier. PyTorch is still
-required by the current YOLO implementation.
+**Pi / webcam test:**
+
+```bash
+python -m pip install -r pi/requirements.txt
+python pi/webcam_demo.py
+```
+Options: `--camera 1`, `--confidence 0.7`, `--interval 0.1`, `--no-posture`.
+Defaults: one analysis per second, last 600 records in `drone/data/imr_records/`.
+`pi/main.py` remains the ZeroMQ receiver mock used by Docker.

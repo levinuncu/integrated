@@ -8,6 +8,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY frame_wire.py main.py ./
+COPY pi/frame_wire.py pi/main.py ./
 
 CMD ["python3", "main.py"]

@@ -1,4 +1,4 @@
-"""Mock main: webcam persons/posture, optional smoke/fire and an ImR ring buffer."""
+"""Webcam demo: person tracking, MobileCLIP posture and a JSONL ring buffer."""
 
 import argparse
 import os
@@ -14,7 +14,7 @@ import torch
 os.environ["YOLO_OFFLINE"] = "true"
 os.environ["YOLO_AUTOINSTALL"] = "false"
 
-from detector import PersonDetector, create_record, load_model
+from detector import PersonDetector, create_record
 from frame_wire import FrameMessage, RgbFrame
 from record_buffer import RecordBuffer
 
@@ -88,26 +88,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--camera", type=int, default=0, help="Webcam index (default: 0)")
     parser.add_argument("--confidence", type=float, default=0.5, help="Minimum confidence (0, 1]")
     parser.add_argument("--interval", type=float, default=1.0, help="Seconds between inference starts (default: 1)")
-    parser.add_argument("--keep-records", type=int, default=600, help="Maximum number of saved measurements (default: 600)")
-    # True or False for pose estimation and ByteTrack tracking
-    model_mode = parser.add_mutually_exclusive_group()
-    model_mode.add_argument("--pose", action="store_true", help="Use YOLO26n-pose with body keypoints")
-    model_mode.add_argument("--fire", action="store_true", help="Use homefire_best.pt for persons, smoke and fire")
-    parser.add_argument("--track", action="store_true", help="Assign person IDs with ByteTrack")
     parser.add_argument("--no-posture", action="store_true",
                         help="Skip MobileCLIP posture classification; posture.pt is not needed")
-    parser.add_argument("--posture-margin", type=float, default=0.01,
-                        help="Minimum gap between CLIP cosine similarities (default: 0.01)")
-    parser.add_argument("--threads", type=int, default=3, help="CPU inference threads (default: 3)")
-    parser.add_argument(
-        "--output-dir", type=Path,
-        default=Path(__file__).resolve().parents[1] / "data" / "imr_records",
-        help="Directory for the records.jsonl ring buffer",
-    )
-    parser.add_argument(
-        "--download-models", action="store_true",
-        help="Download both YOLO26n models without opening the camera",
-    )
     args = parser.parse_args()
     if args.camera < 0:
         parser.error("--camera must be at least 0")
@@ -115,26 +97,13 @@ def parse_args() -> argparse.Namespace:
         parser.error("--confidence must be greater than 0 and at most 1")
     if not isfinite(args.interval) or args.interval <= 0:
         parser.error("--interval must be finite and positive")
-    if args.keep_records <= 0:
-        parser.error("--keep-records must be positive")
-    if not isfinite(args.posture_margin) or not 0 <= args.posture_margin <= 2:
-        parser.error("--posture-margin must be finite and in [0, 2]")
-    if args.threads <= 0:
-        parser.error("--threads must be positive")
     return args
 
 
 def main() -> None:
     args = parse_args()
-    torch.set_num_threads(args.threads)
+    torch.set_num_threads(3)
     cv2.setNumThreads(1)
-
-    # Downloads models if not available
-    if args.download_models:
-        load_model(download=True)
-        load_model(pose=True, download=True)
-        print("YOLO26n and YOLO26n-pose are ready in models/.")
-        return
 
     image_posture = None
     if args.no_posture:
@@ -142,17 +111,16 @@ def main() -> None:
     else:
         from image_posture import ImagePostureClassifier
 
-        image_posture = ImagePostureClassifier(min_margin=args.posture_margin)
+        image_posture = ImagePostureClassifier()
         print("MobileCLIP2-S0 ready on CPU (offline).", flush=True)
 
-    # Check local model files before opening the webcam.
-    # Sets up webcam demo
-    detector = PersonDetector(args.confidence, pose=args.pose, track=args.track, fire=args.fire)
+    detector = PersonDetector(args.confidence)
     camera = MockCamera(args.camera)
-    window = "Person / fire detection - Q / Esc to quit" if args.fire else "Person detection - Q / Esc to quit"
+    window = "Person tracking and posture - Q / Esc to quit"
     try:
-        records = RecordBuffer(args.output_dir, args.keep_records)
-        print(f"Keeping {args.keep_records} measurements in {records.path}; interval: {args.interval}s")
+        directory = Path(__file__).resolve().parents[2] / "data" / "imr_records"
+        records = RecordBuffer(directory, keep_records=600)
+        print(f"Keeping 600 measurements in {records.path}; interval: {args.interval}s")
         print("Press Q or Esc, close the window, or press Ctrl+C to stop.")
 
         cv2.namedWindow(window, cv2.WINDOW_NORMAL)
@@ -168,12 +136,7 @@ def main() -> None:
                 image = np.frombuffer(rgb.data, dtype=np.uint8).reshape(rgb.height, rgb.width, 3)
                 image = np.ascontiguousarray(image[:, :, ::-1])  # Protocol RGB -> detector BGR
                 result = detector.detect(image)
-                # Keep optional keypoints; draw boxes and posture labels together below.
-                preview = result.plot(line_width=2, boxes=False, labels=False, conf=False)
-                if args.fire:
-                    # Fire/smoke retain YOLO class labels and scores; posture is only for people.
-                    hazards = result[result.boxes.cls != detector.person_class]
-                    preview = hazards.plot(img=preview, line_width=2)
+                preview = image.copy()
 
                 # Measure time between processed frames
                 now = perf_counter()
@@ -193,8 +156,6 @@ def main() -> None:
                 # Shows the webcam picture in the window
                 cv2.rectangle(preview, (0, 0), (preview.shape[1], 40), (0, 0, 0), -1)
                 status = f"FPS: {fps:.1f} | Persons: {record['person_count']}"
-                if args.fire:
-                    status += f" | Fire: {len(record['fire_detections'])} | Smoke: {len(record['smoke_detections'])}"
                 cv2.putText(
                     preview, status,
                     (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2,

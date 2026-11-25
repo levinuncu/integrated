@@ -1,7 +1,6 @@
 import os
 import signal
 from threading import Event
-from time import sleep
 
 import zmq
 
