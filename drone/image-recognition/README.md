@@ -33,6 +33,36 @@ flowchart TD
 ```
 
 
+## V5 - ONNX Runtime
+
+All three models run with ONNX Runtime on CPU; ByteTrack uses NumPy/LAP.
+PyTorch, Ultralytics and OpenCLIP are only needed for PC preparation/training.
+Commands below run from `drone/image-recognition`.
+
+**PC export (existing trained weights, no retraining):**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r pc/requirements.txt
+.\.venv\Scripts\python.exe pc/export_onnx.py
+```
+
+Copy `yolo26n.onnx`, `fire_smoke.onnx` and `posture.onnx` from `models/` to the Pi.
+Keep the `.pt` files on the PC for training and future exports.
+Rerun the export after training or changing the posture viewpoint.
+
+**Pi setup and start (fresh environment):**
+
+```bash
+python3 -m venv .venv-onnx
+source .venv-onnx/bin/activate
+python -m pip install -r pi/requirements.txt
+python pi/webcam_demo.py --person-confidence 0.5 --fire-confidence 0.5
+```
+
+Windows test: `.\.venv-onnx\Scripts\python.exe pi/webcam_demo.py`.
+Other options remain `--camera`, `--interval` and `--no-posture`.
+Records and preview keep the same format. Training on the PC can still use CUDA.
+
 ## V4 - New Fire Detection Model
 
 Person tracking, MobileCLIP posture and a separate YOLO26n fire/smoke model.

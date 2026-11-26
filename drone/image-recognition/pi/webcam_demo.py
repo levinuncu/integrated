@@ -1,18 +1,12 @@
 """Webcam demo: person tracking, posture, fire/smoke and a JSONL ring buffer."""
 
 import argparse
-import os
 from math import isfinite
 from pathlib import Path
 from time import monotonic_ns, perf_counter, time_ns
 
 import cv2
 import numpy as np
-import torch
-
-# Avoid update checks and automatic package installs during offline operation.
-os.environ["YOLO_OFFLINE"] = "true"
-os.environ["YOLO_AUTOINSTALL"] = "false"
 
 from detector import Detector, create_record
 from frame_wire import FrameMessage, RgbFrame
@@ -102,7 +96,7 @@ def parse_args() -> argparse.Namespace:
                         help="Minimum fire/smoke confidence (0, 1], default: 0.5")
     parser.add_argument("--interval", type=float, default=1.0, help="Seconds between inference starts (default: 1)")
     parser.add_argument("--no-posture", action="store_true",
-                        help="Skip MobileCLIP posture classification; posture.pt is not needed")
+                        help="Skip MobileCLIP posture classification; posture.onnx is not needed")
     args = parser.parse_args()
     if args.camera < 0:
         parser.error("--camera must be at least 0")
@@ -117,7 +111,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    torch.set_num_threads(3)
     cv2.setNumThreads(1)
 
     image_posture = None
@@ -127,7 +120,7 @@ def main() -> None:
         from image_posture import ImagePostureClassifier
 
         image_posture = ImagePostureClassifier()
-        print("MobileCLIP2-S0 ready on CPU (offline).", flush=True)
+        print("MobileCLIP2-S0 ready with ONNX Runtime on CPU (offline).", flush=True)
 
     detector = Detector(person_confidence=args.person_confidence, fire_confidence=args.fire_confidence)
     camera = MockCamera(args.camera)
@@ -198,5 +191,5 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         print("Stopped.")
-    except (OSError, RuntimeError, cv2.error) as error:
+    except (OSError, RuntimeError, ValueError, cv2.error) as error:
         raise SystemExit(str(error)) from error
