@@ -1,4 +1,4 @@
-"""Webcam demo: person tracking, MobileCLIP posture and a JSONL ring buffer."""
+"""Webcam demo: person tracking, posture, fire/smoke and a JSONL ring buffer."""
 
 import argparse
 import os
@@ -14,7 +14,7 @@ import torch
 os.environ["YOLO_OFFLINE"] = "true"
 os.environ["YOLO_AUTOINSTALL"] = "false"
 
-from detector import PersonDetector, create_record
+from detector import Detector, create_record
 from frame_wire import FrameMessage, RgbFrame
 from record_buffer import RecordBuffer
 
@@ -82,19 +82,34 @@ def draw_posture_labels(
     return preview
 
 
+def draw_hazards(preview: np.ndarray, record: dict) -> None:
+    """Show fire/smoke boxes and their confidence scores."""
+    for category, color in (("fire", (0, 80, 255)), ("smoke", (180, 180, 180))):
+        for detection in record[f"{category}_detections"]:
+            left, top, right, bottom = (round(value) for value in detection["bbox_xyxy"])
+            cv2.rectangle(preview, (left, top), (right, bottom), color, 2)
+            cv2.putText(preview, f"{category} {detection['confidence']:.2f}",
+                        (left, max(15, top - 5)), cv2.FONT_HERSHEY_SIMPLEX, .5, color, 1, cv2.LINE_AA)
+
+
 # Arguments for webcam demo
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", type=int, default=0, help="Webcam index (default: 0)")
-    parser.add_argument("--confidence", type=float, default=0.5, help="Minimum confidence (0, 1]")
+    parser.add_argument("--person-confidence", type=float, default=0.5,
+                        help="Minimum person confidence (0, 1], default: 0.5")
+    parser.add_argument("--fire-confidence", type=float, default=0.5,
+                        help="Minimum fire/smoke confidence (0, 1], default: 0.5")
     parser.add_argument("--interval", type=float, default=1.0, help="Seconds between inference starts (default: 1)")
     parser.add_argument("--no-posture", action="store_true",
                         help="Skip MobileCLIP posture classification; posture.pt is not needed")
     args = parser.parse_args()
     if args.camera < 0:
         parser.error("--camera must be at least 0")
-    if not 0 < args.confidence <= 1:
-        parser.error("--confidence must be greater than 0 and at most 1")
+    if not 0 < args.person_confidence <= 1:
+        parser.error("--person-confidence must be greater than 0 and at most 1")
+    if not 0 < args.fire_confidence <= 1:
+        parser.error("--fire-confidence must be greater than 0 and at most 1")
     if not isfinite(args.interval) or args.interval <= 0:
         parser.error("--interval must be finite and positive")
     return args
@@ -114,9 +129,9 @@ def main() -> None:
         image_posture = ImagePostureClassifier()
         print("MobileCLIP2-S0 ready on CPU (offline).", flush=True)
 
-    detector = PersonDetector(args.confidence)
+    detector = Detector(person_confidence=args.person_confidence, fire_confidence=args.fire_confidence)
     camera = MockCamera(args.camera)
-    window = "Person tracking and posture - Q / Esc to quit"
+    window = "Person tracking, posture and fire/smoke - Q / Esc to quit"
     try:
         directory = Path(__file__).resolve().parents[2] / "data" / "imr_records"
         records = RecordBuffer(directory, keep_records=600)
@@ -152,10 +167,14 @@ def main() -> None:
                         person["posture_classification"] = None
                     record["posture_inference_ms"] = None
                 records.append(record)
+                draw_hazards(preview, record)
 
                 # Shows the webcam picture in the window
                 cv2.rectangle(preview, (0, 0), (preview.shape[1], 40), (0, 0, 0), -1)
                 status = f"FPS: {fps:.1f} | Persons: {record['person_count']}"
+                for category in ("fire", "smoke"):
+                    count = len(record[f"{category}_detections"]) if record[f"{category}_detected"] is not None else "n/a"
+                    status += f" | {category.title()}: {count}"
                 cv2.putText(
                     preview, status,
                     (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2,

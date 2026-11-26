@@ -1,84 +1,96 @@
 # Image Recognition Progress Plan
 
-Current commands are in V4. V1-V3 document earlier versions.
-
 ## Overview
 
 ```mermaid
-flowchart LR
-    A[Camera frames] --> B[YOLO person detection + ByteTrack]
-    B --> C[MobileCLIP posture]
-    C --> D[JSONL records]
+flowchart TD
+    A["Camera Frames"]
+    T["Thermal Frames"]
+
+    subgraph Models["Models"]
+        B["Person Detection<br/>YOLO26n COCO model"]
+        C["Fire Detection<br/>YOLO26n trained model"]
+        D["Pose Estimation<br/>MobileCLIP posture"]
+    end
+
+    A --> B
+    A --> C
+    A --> D
+    A --> E["Heat Source Estimation (TODO)"]
+    T --> E
+
+    B --> F["ONNX Runtime"]
+    C --> F
+    D --> F
+
+    F --> G["Records"]
+    E --> G
+
+    G --> H["Store Locally"]
+    G --> I["Send to Base Station"]
+    I --> J["Display"]
+    I --> K["Store"]
 ```
 
-## V1 - Setup, Basic Structure and Demo
+
+## V4 - New Fire Detection Model
+
+Person tracking, MobileCLIP posture and a separate YOLO26n fire/smoke model.
+Pi models: `yolo26n.pt`, `posture.pt`, `fire_smoke.pt` in `models/`.
+Run all commands from `drone/image-recognition` in your Python environment.
+
+**PC setup (internet required):**
+
+```bash
+python -m pip install -r pc/requirements.txt
+python pc/prepare_models.py --viewpoint drone
+python pc/train_fire.py
+```
+Use `--viewpoint generic` for webcam descriptions. Copy all three model files to the Pi.
+Fire training: up to 35 epochs, GPU if available, train/val only; test stays held out.
+Best weights are copied to `models/fire_smoke.pt`; logs stay in `runs/fire/`.
+The preview loads the new weights automatically on its next start.
+
+**Pi / webcam test:**
+
+```bash
+python -m pip install -r pi/requirements.txt
+python pi/webcam_demo.py
+```
+Options: `--camera 1`, `--person-confidence 0.7`, `--fire-confidence 0.6`, `--interval 0.1`, `--no-posture`.
+Defaults: one analysis per second, last 600 records in `drone/data/imr_records/`.
+Person and fire/smoke confidence thresholds are independent; both default to `0.5`.
+Without `fire_smoke.pt`, person tracking still runs; fire/smoke flags are `null` and the preview shows `n/a`.
+`pi/main.py` remains the ZeroMQ receiver mock used by Docker.
+
+## V3 - Person, Fire and Smoke Detection
 
 ### Basic Structure
 
-- `detector.py` loads YOLO26n and converts the results to values that can be saved as JSON
-- `webcam_demo.py` reads webcam frames, displays bounding boxes, confidence scores
-and FPS, and saves the results in a preliminary JSON schema
+- `prepare_fire.py` adds COCO person boxes to Home-fire images. Classes: `0=person`, `1=smoke`, `2=fire`.
+- `webcam_demo.py --fire` uses `models/homefire_best.pt` to detect all three classes with one YOLO model. MobileCLIP still classifies each person's posture.
+- The preview and JSON records include fire/smoke boxes, confidence scores and detection flags.
+
+### Dataset and Results
+
+Short D-Fire/VisDrone trials gave weak results. We chose [Home-fire](https://github.com/PengBo0/Home-fire-dataset) for its indoor scenes and fine-tuned the original COCO `yolo26n.pt`.
+
+- 3,900 training images, 1,300 validation images; 1,300 test images held back from training.
+- 35 epochs in about 8 hours on the GTX 1050, image size 640, batch size 1.
+- Best model: validation mAP50 **0.8284**, mAP50-95 **0.5426**, averaged over all three classes.
+
+Person labels were added with the COCO base model. These are validation scores; performance on drone footage still needs testing. Details are in `fire_prototype_summary.json`.
 
 ### Setup and Usage
 
+Run from `drone/image-recognition` with `models/homefire_best.pt` and `models/posture.pt` available:
+
 ```powershell
-python -m venv .venv  # Only needed if the virtual environment does not exist yet.
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe webcam_demo.py --download-models
-.\.venv\Scripts\python.exe webcam_demo.py
+.\.venv\Scripts\python.exe webcam_demo.py --fire --confidence 0.7 --interval 0.1
 ```
 
-The models `yolo26n.pt` and `yolo26n-pose.pt` are stored in `models/` when calling the webcam demo with `--download-models`
-
-Additional options:
-
-- `--camera`: Choose camera; default is 0
-- `--confidence`: Change confidence for recognizing a person
-- `--pose`: Enables pose tracking at joints
-- `--track`: Enables tracking people beyond time frames
-
-### JSON Format, Version 1
-
-Each run creates `runs/detections_<UTC-time>.jsonl`. Records are different lines in the JSON file. Records without detections are also saved (`person_count: 0`, `persons: []`).
-
-Current (preliminary) JSON entry example:
-
-```json
-{
-  "schema_version": 1,
-  "frame_id": 0,
-  "timestamp": "2026-10-31T12:00:00.000+00:00",
-  "timestamp_ns": 1793448000000000000,
-  "time_ms": 1793448000000,
-  "image_width": 640,
-  "image_height": 480,
-  "fps": 12.5,
-  "person_count": 1,
-  "persons": [
-    {
-      "id": null,
-      "confidence": 0.94,
-      "bbox_xyxy": [100.0, 50.0, 250.0, 400.0],
-      "keypoints": null,
-      "posture": null,
-      "moving": null
-    }
-  ],
-  "fire_detected": null,
-  "fire_confidence": null,
-  "ir_hotspot": null
-}
-```
-
-- `frame_id`: The frame number. Starts at 0 each time the demo starts.
-- `timestamp`: The time the program received the frame, before detection starts. Written as a readable date and time in UTC. This is not the exact time the camera took the picture.
-- `timestamp_ns`: The same time, as nanoseconds since January 1, 1970 (UTC).
-- `time_ms`: The same time, as milliseconds since January 1, 1970 (UTC).
-- `bbox_xyxy`: The box around a person: `[left, top, right, bottom]`. All values are pixels in the original image. The top-left corner is `(0, 0)`. x increases to the right, and y increases downward.
-- `confidence`: The model's score from 0 to 1. Higher values mean more confidence.
-- `id`: The person's tracking ID. Only set when `--track` is enabled.
-- `keypoints`: With `--pose`, the 17 body points in a fixed order called COCO order. Each point contains `[x, y, confidence]`. x and y are pixels in the original image. Points with low confidence may have coordinates of 0, so check their scores.
-- `posture`, `moving`, `fire_detected`, `fire_confidence`, `ir_hotspot`: Not implemented yet, so the fields contain `null`.
+- `--confidence` filters all three classes; the demo default is `0.5`.
+- Add `--track` for person IDs. `--fire` cannot be combined with `--pose` (joint keypoints).
 
 ## V2
 
@@ -190,55 +202,71 @@ Thermal heat-source detection and movement analysis are still pending. Raw therm
 - [x] Prepare the datasets and keep training, validation and test data separate.
 - [x] Train a model to detect people, fire and smoke with Home-fire.
 
-## V3 - Person, Fire and Smoke Detection
+## V1 - Setup, Basic Structure and Demo
 
 ### Basic Structure
 
-- `prepare_fire.py` adds COCO person boxes to Home-fire images. Classes: `0=person`, `1=smoke`, `2=fire`.
-- `webcam_demo.py --fire` uses `models/homefire_best.pt` to detect all three classes with one YOLO model. MobileCLIP still classifies each person's posture.
-- The preview and JSON records include fire/smoke boxes, confidence scores and detection flags.
-
-### Dataset and Results
-
-Short D-Fire/VisDrone trials gave weak results. We chose [Home-fire](https://github.com/PengBo0/Home-fire-dataset) for its indoor scenes and fine-tuned the original COCO `yolo26n.pt`.
-
-- 3,900 training images, 1,300 validation images; 1,300 test images held back from training.
-- 35 epochs in about 8 hours on the GTX 1050, image size 640, batch size 1.
-- Best model: validation mAP50 **0.8284**, mAP50-95 **0.5426**, averaged over all three classes.
-
-Person labels were added with the COCO base model. These are validation scores; performance on drone footage still needs testing. Details are in `fire_prototype_summary.json`.
+- `detector.py` loads YOLO26n and converts the results to values that can be saved as JSON
+- `webcam_demo.py` reads webcam frames, displays bounding boxes, confidence scores
+and FPS, and saves the results in a preliminary JSON schema
 
 ### Setup and Usage
 
-Run from `drone/image-recognition` with `models/homefire_best.pt` and `models/posture.pt` available:
-
 ```powershell
-.\.venv\Scripts\python.exe webcam_demo.py --fire --confidence 0.7 --interval 0.1
+python -m venv .venv  # Only needed if the virtual environment does not exist yet.
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe webcam_demo.py --download-models
+.\.venv\Scripts\python.exe webcam_demo.py
 ```
 
-- `--confidence` filters all three classes; the demo default is `0.5`.
-- Add `--track` for person IDs. `--fire` cannot be combined with `--pose` (joint keypoints).
+The models `yolo26n.pt` and `yolo26n-pose.pt` are stored in `models/` when calling the webcam demo with `--download-models`
 
-## V4 - New Fire Detection Model
+Additional options:
 
-Person detection with YOLO26n, automatic tracking IDs and MobileCLIP posture.
-Only `models/yolo26n.pt` and `models/posture.pt` are needed on the Pi.
-Run all commands from `drone/image-recognition` in your Python environment.
+- `--camera`: Choose camera; default is 0
+- `--confidence`: Change confidence for recognizing a person
+- `--pose`: Enables pose tracking at joints
+- `--track`: Enables tracking people beyond time frames
 
-**PC setup (internet required):**
+### JSON Format, Version 1
 
-```bash
-python -m pip install -r pc/requirements.txt
-python pc/prepare_models.py --viewpoint drone
+Each run creates `runs/detections_<UTC-time>.jsonl`. Records are different lines in the JSON file. Records without detections are also saved (`person_count: 0`, `persons: []`).
+
+Current (preliminary) JSON entry example:
+
+```json
+{
+  "schema_version": 1,
+  "frame_id": 0,
+  "timestamp": "2026-10-31T12:00:00.000+00:00",
+  "timestamp_ns": 1793448000000000000,
+  "time_ms": 1793448000000,
+  "image_width": 640,
+  "image_height": 480,
+  "fps": 12.5,
+  "person_count": 1,
+  "persons": [
+    {
+      "id": null,
+      "confidence": 0.94,
+      "bbox_xyxy": [100.0, 50.0, 250.0, 400.0],
+      "keypoints": null,
+      "posture": null,
+      "moving": null
+    }
+  ],
+  "fire_detected": null,
+  "fire_confidence": null,
+  "ir_hotspot": null
+}
 ```
-Use `--viewpoint generic` for webcam descriptions. Copy both model files to the Pi.
 
-**Pi / webcam test:**
-
-```bash
-python -m pip install -r pi/requirements.txt
-python pi/webcam_demo.py
-```
-Options: `--camera 1`, `--confidence 0.7`, `--interval 0.1`, `--no-posture`.
-Defaults: one analysis per second, last 600 records in `drone/data/imr_records/`.
-`pi/main.py` remains the ZeroMQ receiver mock used by Docker.
+- `frame_id`: The frame number. Starts at 0 each time the demo starts.
+- `timestamp`: The time the program received the frame, before detection starts. Written as a readable date and time in UTC. This is not the exact time the camera took the picture.
+- `timestamp_ns`: The same time, as nanoseconds since January 1, 1970 (UTC).
+- `time_ms`: The same time, as milliseconds since January 1, 1970 (UTC).
+- `bbox_xyxy`: The box around a person: `[left, top, right, bottom]`. All values are pixels in the original image. The top-left corner is `(0, 0)`. x increases to the right, and y increases downward.
+- `confidence`: The model's score from 0 to 1. Higher values mean more confidence.
+- `id`: The person's tracking ID. Only set when `--track` is enabled.
+- `keypoints`: With `--pose`, the 17 body points in a fixed order called COCO order. Each point contains `[x, y, confidence]`. x and y are pixels in the original image. Points with low confidence may have coordinates of 0, so check their scores.
+- `posture`, `moving`, `fire_detected`, `fire_confidence`, `ir_hotspot`: Not implemented yet, so the fields contain `null`.
