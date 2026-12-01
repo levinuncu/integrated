@@ -1,13 +1,16 @@
-"""Prepare MobileCLIP2 on a PC; copy the exported weights to the Pi."""
+"""PC setup: download YOLO persons and prepare MobileCLIP posture weights."""
 
 import argparse
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import torch
 
-from image_posture import MODEL_ID, MODEL_PATH
+MODEL_DIR = Path(__file__).resolve().parents[1] / "models"
+MODEL_ID = "timm/MobileCLIP2-S0-OpenCLIP"
+MODEL_PATH = MODEL_DIR / "posture.pt"
 
 
 PROMPTS = {
@@ -83,9 +86,17 @@ class PostureModel(torch.nn.Module):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--viewpoint", choices=("generic", "drone"), default="drone",
-                        help="Text descriptions to export (default: generic for webcam tests)")
+                        help="Text descriptions to export (default: drone; use generic for webcam tests)")
     args = parser.parse_args()
     prompts = DRONE_PROMPTS if args.viewpoint == "drone" else PROMPTS
+
+    os.environ["YOLO_AUTOINSTALL"] = "false"
+    os.environ["YOLO_OFFLINE"] = "false"
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    if not (MODEL_DIR / "yolo26n.pt").is_file():
+        from ultralytics import YOLO
+
+        YOLO(str(MODEL_DIR / "yolo26n.pt"))
 
     import open_clip
     from huggingface_hub import hf_hub_download
@@ -125,8 +136,7 @@ def main() -> None:
         temporary_model = MODEL_PATH.with_suffix(".tmp")
         torch.jit.save(exported, str(temporary_model), _extra_files={"metadata.json": metadata})
         temporary_model.replace(MODEL_PATH)
-    print(f"Prepared {MODEL_PATH} ({MODEL_PATH.stat().st_size / 1_000_000:.1f} MB), "
-          f"viewpoint={args.viewpoint}")
+    print(f"Prepared yolo26n.pt and posture.pt in {MODEL_DIR}; viewpoint={args.viewpoint}")
 
 
 if __name__ == "__main__":

@@ -20,9 +20,9 @@ services:
     volumes:
       - ./data/imr_records:/records
     environment:
-      RESULT_PORT: ${RESULT_PORT:-5005}    
-      RESULT_WEBSOCKET_PORT: ${RESULT_WEBSOCKET_PORT:-8765}   
-      RESULT_KEEP_SECONDS: ${RESULT_KEEP_SECONDS:-600}   
+      RESULT_PORT: ${RESULT_PORT:-5005}
+      RESULT_WEBSOCKET_PORT: ${RESULT_WEBSOCKET_PORT:-8765}
+      RESULT_KEEP_SECONDS: ${RESULT_KEEP_SECONDS:-600}
 
   web-interface:
     image: nginx:alpine

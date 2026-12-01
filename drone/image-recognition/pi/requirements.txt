@@ -1,14 +1,14 @@
-# YOLO26 detection and pose estimation
-ultralytics>=8.4,<9
+# Pi runtime (also used for webcam tests on a PC).
+# All three models run on CPU without PyTorch or Ultralytics.
+onnxruntime>=1.20,<2
 
 # Image/video processing and numerical arrays
 opencv-python>=4.10,<5
 numpy>=1.26,<3
+Pillow>=10,<14
 
 # ByteTrack matching
 lap>=0.5.12,<0.6
 
 # Receive camera frames over ZeroMQ
 pyzmq>=26,<28
-
-Pillow>=10,<13

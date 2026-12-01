@@ -10,13 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt ./
+COPY pi/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY requirements-posture.txt prepare_posture.py ./
-RUN pip install --no-cache-dir -r requirements-posture.txt
+COPY pi/ ./pi/
 
-COPY detector.py dfire.yaml frame_wire.py \
-     image_posture.py main.py record_buffer.py result_sender.py ./
-
-CMD ["python3", "main.py", "--output-dir", "/app/data/imr_records"]
+CMD ["python3", "pi/main.py", "--output-dir", "/app/data/imr_records"]

@@ -1,32 +1,24 @@
-
-"""Run person detection on RGB frames received via ZeroMQ."""
+"""Run ONNX person tracking, posture and fire/smoke detection on ZeroMQ frames."""
 
 import argparse
 import os
 import signal
-import subprocess
-import sys
 from math import isfinite
 from pathlib import Path
 from threading import Event
 from time import perf_counter, time_ns
+from uuid import uuid4
 
 import cv2
 import numpy as np
-import torch
 import zmq
 
-from uuid import uuid4
-
-from result_sender import ResultSender
-
-from detector import PersonDetector, create_record, load_model
+from detector import Detector, create_record
 from frame_wire import TOPIC, FrameMessage, decode_message
 from image_posture import ImagePostureClassifier
 from record_buffer import RecordBuffer
+from result_sender import ResultSender
 
-from detector import MODEL_DIR, PersonDetector, create_record, load_model
-from image_posture import MODEL_PATH, ImagePostureClassifier
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -39,66 +31,32 @@ def parse_args() -> argparse.Namespace:
         ),
         help="ZeroMQ address of the camera pipeline",
     )
-    parser.add_argument("--confidence", type=float, default=0.5)
+    parser.add_argument("--person-confidence", "--confidence", type=float, default=0.5,
+                        help="Minimum person confidence (0, 1], default: 0.5")
+    parser.add_argument("--fire-confidence", type=float, default=0.5,
+                        help="Minimum fire/smoke confidence (0, 1], default: 0.5")
     parser.add_argument("--keep-records", type=int, default=600)
-    parser.add_argument("--pose", action="store_true")
-    parser.add_argument("--track", action="store_true")
+    parser.add_argument("--no-posture", action="store_true",
+                        help="Skip MobileCLIP posture classification; posture.onnx is not needed")
     parser.add_argument("--posture-margin", type=float, default=0.01)
-    parser.add_argument("--threads", type=int, default=3)
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "data" / "imr_records",
+        default=Path(__file__).resolve().parents[2] / "data" / "imr_records",
     )
-    parser.add_argument("--download-models", action="store_true")
 
     args = parser.parse_args()
 
-    if not 0 < args.confidence <= 1:
-        parser.error("--confidence must be in (0, 1)")
+    if not 0 < args.person_confidence <= 1:
+        parser.error("--person-confidence must be greater than 0 and at most 1")
+    if not 0 < args.fire_confidence <= 1:
+        parser.error("--fire-confidence must be greater than 0 and at most 1")
     if args.keep_records <= 0:
         parser.error("--keep-records must be positive")
     if not isfinite(args.posture_margin) or not 0 <= args.posture_margin <= 2:
         parser.error("--posture-margin must be in [0, 2]")
-    if args.threads <= 0:
-        parser.error("--threads must be positive")
 
     return args
-
-
-def ensure_models(pose: bool, download_all: bool = False) -> None:
-    """Download and prepare only missing model weights."""
-
-    required_models = (False, True) if download_all else (pose,)
-
-    for use_pose in required_models:
-        name = "yolo26n-pose.pt" if use_pose else "yolo26n.pt"
-        model_path = MODEL_DIR / name
-
-        if model_path.is_file():
-            print(f"Using existing model: {model_path}", flush=True)
-            continue
-
-        print(f"Downloading model: {name}", flush=True)
-        load_model(pose=use_pose, download=True)
-
-    if MODEL_PATH.is_file():
-        print(f"Using existing model: {MODEL_PATH}", flush=True)
-        return
-
-    print("Preparing MobileCLIP posture model...", flush=True)
-
-    subprocess.run(
-        [
-            sys.executable,
-            str(Path(__file__).with_name("prepare_posture.py")),
-            "--viewpoint",
-            "drone",
-        ],
-        check=True,
-    )
-
-    print("All required models are ready.", flush=True)
 
 
 def create_subscriber(context: zmq.Context, address: str) -> zmq.Socket:
@@ -136,25 +94,16 @@ def to_bgr_image(frame: FrameMessage) -> np.ndarray:
 def main() -> None:
     args = parse_args()
 
-    torch.set_num_threads(args.threads)
     cv2.setNumThreads(1)
 
-    ensure_models(
-        pose=args.pose,
-        download_all=args.download_models,
+    image_posture = (
+        None if args.no_posture
+        else ImagePostureClassifier(min_margin=args.posture_margin)
     )
 
-    if args.download_models:
-        return
-
-    image_posture = ImagePostureClassifier(
-        min_margin=args.posture_margin
-    )
-
-    detector = PersonDetector(
-        args.confidence,
-        pose=args.pose,
-        track=args.track,
+    detector = Detector(
+        person_confidence=args.person_confidence,
+        fire_confidence=args.fire_confidence,
     )
 
     records = RecordBuffer(
@@ -212,7 +161,7 @@ def main() -> None:
                 print(f"Invalid RGB data: {error}", flush=True)
                 continue
 
-            # Detect people in the received RGB image.
+            # Use the same ONNX detection and record schema as the webcam demo.
             result = detector.detect(image)
 
             # Create the detection record.
@@ -223,7 +172,12 @@ def main() -> None:
             )
 
             # Classify the posture of each detected person.
-            image_posture.apply(image, record)
+            if image_posture is not None:
+                image_posture.apply(image, record)
+            else:
+                for person in record["persons"]:
+                    person["posture_classification"] = None
+                record["posture_inference_ms"] = None
 
             record["record_id"] = uuid4().hex
 
@@ -269,8 +223,8 @@ if __name__ == "__main__":
     except (
         OSError,
         RuntimeError,
+        ValueError,
         cv2.error,
         zmq.ZMQError,
-        subprocess.CalledProcessError,
     ) as error:
         raise SystemExit(str(error)) from error

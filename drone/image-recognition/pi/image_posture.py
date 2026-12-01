@@ -7,11 +7,11 @@ from time import perf_counter
 
 import numpy as np
 from PIL import Image
-import torch
+
+from onnx_model import MODEL_DIR, create_session
 
 
-MODEL_ID = "timm/MobileCLIP2-S0-OpenCLIP"
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "posture.pt"
+MODEL_PATH = MODEL_DIR / "posture.onnx"
 
 
 def choose_posture(scores: dict[str, float], min_margin: float, min_similarity: float) -> dict:
@@ -56,11 +56,9 @@ class ImagePostureClassifier:
             raise ValueError("Posture margin must be finite and in [0, 2]")
         if not isfinite(min_similarity) or not -1 <= min_similarity <= 1:
             raise ValueError("Minimum similarity must be finite and in [-1, 1]")
-        if not model_path.is_file():
-            raise FileNotFoundError(f"Missing {model_path}. Run prepare_posture.py on a PC first.")
-        metadata = {"metadata.json": b""}
-        self.model = torch.jit.load(str(model_path), map_location="cpu", _extra_files=metadata).eval()
-        config = json.loads(metadata["metadata.json"])
+        self.model = create_session(model_path)
+        config = json.loads(self.model.get_modelmeta().custom_metadata_map["posture"])
+        self.input_name = self.model.get_inputs()[0].name
         self.labels = config["labels"]
         self.image_size = config["image_size"]
         self.min_margin = min_margin
@@ -79,9 +77,9 @@ class ImagePostureClassifier:
             }
             if crop is not None:
                 crop = crop.resize((self.image_size, self.image_size), Image.Resampling.BILINEAR)
-                image = torch.from_numpy(np.array(crop)).permute(2, 0, 1).float().div_(255)
-                with torch.inference_mode():
-                    values = self.model(image.unsqueeze(0))[0].tolist()
+                image = np.ascontiguousarray(np.asarray(crop).transpose(2, 0, 1)[None], dtype=np.float32)
+                image /= 255.0
+                values = self.model.run(None, {self.input_name: image})[0][0].tolist()
                 decision = choose_posture(dict(zip(self.labels, values)), self.min_margin, self.min_similarity)
                 person["posture"] = decision.pop("posture")
                 person["posture_classification"].update(decision)
