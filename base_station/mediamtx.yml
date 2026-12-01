@@ -7,7 +7,7 @@ webrtcLocalTCPAddress: :8189
 webrtcIPsFromInterfaces: false
 webrtcAdditionalHosts:
   - 127.0.0.1
-  - 192.168.8.114 # IP of base station
+  - 192.168.x.x
 
 playback: yes
 playbackAddress: :9996
