@@ -17,7 +17,6 @@ services:
     build:
       context: ./result-receiver
       dockerfile: ./build/Dockerfile
-    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
     ports:
       - "${RESULT_RECEIVER_PORT:-5005}:5005/tcp"
       - "8765:8765/tcp"
@@ -42,9 +41,6 @@ services:
 
   media-server:
     image: bluenviron/mediamtx:1.21.3
-    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
-    environment:
-      MTX_WEBRTCADDITIONALHOSTS: ${WEBRTC_HOSTS:-127.0.0.1}
     volumes:
       - ./mediamtx.yml:/etc/mediamtx/mediamtx.yml:ro
       - ./data/recordings:/recordings

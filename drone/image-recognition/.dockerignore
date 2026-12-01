@@ -4,6 +4,4 @@ runs/
 tests/
 **/__pycache__/
 *.pt
-models/*
-!models/*.onnx
-!models/*.onnx.data
+*.onnx.data

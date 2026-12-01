@@ -5,10 +5,6 @@ services:
       context: ./camera-pipeline
       dockerfile: ./build/Dockerfile
     privileged: true
-    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
-    group_add:
-      - "${VIDEO_GID:-44}"
-      - "${RENDER_GID:-107}"
     volumes:
       - /run/udev:/run/udev:ro
       - ./data/recordings:/recordings
@@ -26,7 +22,6 @@ services:
     build:
       context: ./image-recognition
       dockerfile: ./build/Dockerfile
-    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
     volumes:
       - ./data/imr_records:/app/data/imr_records
     environment:
