@@ -1,7 +1,6 @@
-
 FROM python:3.11-slim-bookworm
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
@@ -18,11 +17,6 @@ COPY requirements-posture.txt prepare_posture.py ./
 RUN pip install --no-cache-dir -r requirements-posture.txt
 
 COPY detector.py dfire.yaml frame_wire.py \
-     image_posture.py main.py record_buffer.py ./
+     image_posture.py main.py record_buffer.py result_sender.py ./
 
-# Pretrained models for offline inference
-# COPY models/ ./models/
-
-# TODO: Use docker volume to persist the model data
-
-CMD ["python3", "main.py", "--download-models", "--output-dir", "/app/data/imr_records"]
+CMD ["python3", "main.py", "--output-dir", "/app/data/imr_records"]

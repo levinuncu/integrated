@@ -24,6 +24,8 @@ services:
       dockerfile: ./build/Dockerfile
     volumes:
       - ./data/imr_records:/app/data/imr_records
+      - ./data/models:/app/models
     environment:
       CAMERA_FRAMES_ADDRESS: ${CAMERA_FRAMES_ADDRESS:-tcp://camera-pipeline:5555}
-    restart: unless-stopped
+      RESULT_RECEIVER_HOST: ${RESULT_RECEIVER_HOST:-host.docker.internal}
+      RESULT_RECEIVER_PORT: ${RESULT_RECEIVER_PORT:-5005}

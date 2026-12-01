@@ -14,6 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY main.py rolling_recording.py ./
+COPY main.py ./
 
 CMD ["python3", "main.py"]

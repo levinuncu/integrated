@@ -1,0 +1,280 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Drone Live Detection</title>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #15191f;
+            color: white;
+            font-family: Arial, sans-serif;
+        }
+
+        main {
+            max-width: 1100px;
+            margin: auto;
+        }
+
+        .player {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: black;
+            overflow: hidden;
+        }
+
+        .player iframe,
+        .player canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .player iframe {
+            border: none;
+        }
+
+        .player canvas {
+            pointer-events: none;
+        }
+
+        .status {
+            display: flex;
+            gap: 24px;
+            flex-wrap: wrap;
+            margin-top: 16px;
+        }
+
+        .controls {
+            margin: 18px 0;
+        }
+    </style>
+</head>
+
+<body>
+<main>
+    <h1>Drone Live Detection</h1>
+
+    <div class="controls">
+        <label>
+            <input type="checkbox" id="show-boxes" checked>
+            Bounding Boxes anzeigen
+        </label>
+    </div>
+
+    <div class="player">
+        <iframe
+            id="video"
+            title="Drone WebRTC Stream"
+            allow="autoplay; fullscreen"
+        ></iframe>
+
+        <canvas id="overlay"></canvas>
+    </div>
+
+    <div class="status">
+        <span id="connection">KI: Verbinde...</span>
+        <span id="persons">Personen: –</span>
+        <span id="frame">Frame: –</span>
+    </div>
+</main>
+
+<script>
+    const hostname = window.location.hostname;
+
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("overlay");
+    const context = canvas.getContext("2d");
+
+    const connectionStatus = document.getElementById("connection");
+    const personStatus = document.getElementById("persons");
+    const frameStatus = document.getElementById("frame");
+    const showBoxes = document.getElementById("show-boxes");
+
+    const detectionTimeoutMs = 3000;
+
+    let latestRecord = null;
+    let detectionTimeout = null;
+
+    function connectVideo() {
+        video.src =
+            `http://${hostname}:8889/drone` +
+            "?controls=false&muted=true&autoplay=true";
+    }
+
+    function connectDetections() {
+        const socket = new WebSocket(
+            `ws://${hostname}:8765`
+        );
+
+        socket.onopen = () => {
+            connectionStatus.textContent = "KI: Verbunden";
+        };
+
+        socket.onmessage = (event) => {
+            try {
+                const record = JSON.parse(event.data);
+
+                if (
+                    !Array.isArray(record.persons) ||
+                    !Number.isInteger(record.image_width) ||
+                    !Number.isInteger(record.image_height) ||
+                    record.image_width <= 0 ||
+                    record.image_height <= 0
+                ) {
+                    return;
+                }
+
+                latestRecord = record;
+                drawDetections(record);
+
+                personStatus.textContent =
+                    `Personen: ${record.person_count}`;
+
+                frameStatus.textContent =
+                    `Frame: ${record.frame_id}`;
+
+                clearTimeout(detectionTimeout);
+
+                detectionTimeout = setTimeout(() => {
+                    clearOverlay();
+                    personStatus.textContent = "Personen: –";
+                }, detectionTimeoutMs);
+
+            } catch (error) {
+                console.error("Invalid detection message:", error);
+            }
+        };
+
+        socket.onclose = () => {
+            connectionStatus.textContent = "KI: Getrennt";
+            clearTimeout(detectionTimeout);
+            clearOverlay();
+            personStatus.textContent = "Personen: –";
+
+            setTimeout(connectDetections, 2000);
+        };
+
+        socket.onerror = () => {
+            socket.close();
+        };
+    }
+
+    function drawDetections(record) {
+        canvas.width = record.image_width;
+        canvas.height = record.image_height;
+
+        context.clearRect(
+            0, 0,
+            canvas.width,
+            canvas.height
+        );
+
+        if (!showBoxes.checked) {
+            return;
+        }
+
+        for (const person of record.persons) {
+            drawPerson(person);
+        }
+    }
+
+    function drawPerson(person) {
+        const box = person.bbox_xyxy;
+
+        if (
+            !Array.isArray(box) ||
+            box.length !== 4 ||
+            !box.every(Number.isFinite)
+        ) {
+            return;
+        }
+
+        const [left, top, right, bottom] = box;
+
+        if (right <= left || bottom <= top) {
+            return;
+        }
+
+        const posture = person.posture ?? "unknown";
+
+        const colors = {
+            standing: "#45e887",
+            lying: "#ffae42",
+            sitting: "#5bbaff",
+            crouching: "#d38bff",
+            unknown: "#ffffff"
+        };
+
+        const color = colors[posture] ?? colors.unknown;
+
+        context.strokeStyle = color;
+        context.lineWidth = 2;
+
+        context.strokeRect(
+            left,
+            top,
+            right - left,
+            bottom - top
+        );
+
+        const id = person.id ?? "-";
+        const confidence = Number.isFinite(person.confidence)
+            ? person.confidence.toFixed(2)
+            : "-";
+
+        const label = `ID ${id} | ${posture} | ${confidence}`;
+
+        context.font = "13px Arial";
+
+        const textWidth = context.measureText(label).width;
+        const labelX = Math.max(
+            0,
+            Math.min(left, canvas.width - textWidth - 10)
+        );
+        const labelY = Math.max(18, top);
+
+        context.fillStyle = color;
+        context.fillRect(
+            labelX,
+            labelY - 18,
+            textWidth + 10,
+            20
+        );
+
+        context.fillStyle = "#000000";
+        context.fillText(
+            label,
+            labelX + 5,
+            labelY - 4
+        );
+    }
+
+    function clearOverlay() {
+        context.clearRect(
+            0, 0,
+            canvas.width,
+            canvas.height
+        );
+    }
+
+    showBoxes.addEventListener("change", () => {
+        if (!showBoxes.checked) {
+            clearOverlay();
+        } else if (latestRecord) {
+            drawDetections(latestRecord);
+        }
+    });
+
+    connectVideo();
+    connectDetections();
+</script>
+</body>
+</html>

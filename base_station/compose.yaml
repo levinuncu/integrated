@@ -3,25 +3,48 @@ services:
     build:
       context: ./video-receiver
       dockerfile: ./build/Dockerfile
-    volumes:
-      - ./data/recordings:/recordings
     ports:
       - "5004:5004/udp"
     environment:
       PORT: ${PORT:-5004}    
       VIDEO_RELAY_HOST: ${VIDEO_RELAY_HOST:-media-server}
       VIDEO_RELAY_PORT: ${VIDEO_RELAY_PORT:-5006}
-      RECORD_SEGMENT_SECONDS: ${RECORD_SEGMENT_SECONDS:-10}
-      RECORD_KEEP_SECONDS: ${RECORD_KEEP_SECONDS:-600}
+
+  result-receiver:
+    build:
+      context: ./result-receiver
+      dockerfile: ./build/Dockerfile
+    ports:
+      - "5005:5005/tcp"
+      - "8765:8765/tcp"
+    volumes:
+      - ./data/imr_records:/records
+    environment:
+      RESULT_PORT: ${RESULT_PORT:-5005}    
+      RESULT_WEBSOCKET_PORT: ${RESULT_WEBSOCKET_PORT:-8765}   
+      RESULT_KEEP_SECONDS: ${RESULT_KEEP_SECONDS:-600}   
+
+  web-interface:
+    image: nginx:alpine
+    ports:
+      - "8080:80/tcp"
+    volumes:
+      - ./web-interface:/usr/share/nginx/html:ro
+    depends_on:
+      - media-server
+      - result-receiver
+    restart: unless-stopped
 
   media-server:
     image: bluenviron/mediamtx:1.21.3
     volumes:
       - ./mediamtx.yml:/etc/mediamtx/mediamtx.yml:ro
+      - ./data/recordings:/recordings
     ports:
       - "8888:8888/tcp"
       - "8889:8889/tcp"
       - "8189:8189/udp"
       - "8189:8189/tcp"
+      - "9996:9996/tcp"
     working_dir: /etc/mediamtx
     command: ["./mediamtx.yml"]
