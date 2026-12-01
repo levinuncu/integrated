@@ -9,6 +9,9 @@ webrtcAdditionalHosts:
   - 127.0.0.1
   - 192.168.8.114 # IP of base station
 
+# The UI uses WebRTC. Disable MoQ's automatic key/certificate writes in /etc/mediamtx.
+moq: false
+
 playback: yes
 playbackAddress: :9996
 

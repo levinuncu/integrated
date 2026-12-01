@@ -2,3 +2,9 @@
 .vscode/
 drone/data/imr_records/*
 !drone/data/imr_records/.gitkeep
+base_station/data/imr_records/*
+!base_station/data/imr_records/.gitkeep
+.env
+.env.*
+!.env.example
+__pycache__/

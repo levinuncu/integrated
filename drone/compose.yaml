@@ -5,6 +5,10 @@ services:
       context: ./camera-pipeline
       dockerfile: ./build/Dockerfile
     privileged: true
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    group_add:
+      - "${VIDEO_GID:-44}"
+      - "${RENDER_GID:-107}"
     volumes:
       - /run/udev:/run/udev:ro
       - ./data/recordings:/recordings
@@ -22,9 +26,9 @@ services:
     build:
       context: ./image-recognition
       dockerfile: ./build/Dockerfile
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
     volumes:
       - ./data/imr_records:/app/data/imr_records
-      - ${IMR_MODELS_DIR:-./image-recognition/models}:/app/models:ro
     environment:
       CAMERA_FRAMES_ADDRESS: ${CAMERA_FRAMES_ADDRESS:-tcp://camera-pipeline:${AI_FRAMES_PORT:-5555}}
       RESULT_RECEIVER_HOST: ${RESULT_RECEIVER_HOST:-host.docker.internal}

@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 
 # Raspberry Pi package repository hinzufügen
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -29,5 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY camera.py cameras.py fake_cameras.py frame_bundle.py frame_publisher.py frame_synchronizer.py frame_wire.py main.py pipeline.py rolling_recording.py stream_destination.py ./
+
+RUN install -d -o 1000 -g 1000 /recordings
+USER 1000:1000
 
 CMD ["python3", "main.py"]
