@@ -2,8 +2,6 @@ from time import monotonic_ns
 
 from camera import Camera, CapturedData
 
-# TODO: Instead of returning CapturedData directly use the streams
-
 class RgbCamera(Camera):
     def __init__(self, width: int = 640, height: int = 360) -> None:
         super().__init__(camera_id="rgb", width=width, height=height)

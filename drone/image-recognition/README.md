@@ -63,6 +63,45 @@ Windows test: `.\.venv-onnx\Scripts\python.exe pi/webcam_demo.py`.
 Other options remain `--camera`, `--interval` and `--no-posture`.
 Records and preview keep the same format. Training on the PC can still use CUDA.
 
+**Camera pipeline and base station:**
+
+`pi/main.py` runs the same ONNX person tracking, posture and fire/smoke models as
+`pi/webcam_demo.py`. It receives camera frames over ZeroMQ, keeps a local JSONL
+ring buffer and sends records to the base station with acknowledgements and retries.
+The webcam demo remains a standalone preview with local recording.
+
+Docker mounts the same exported models from `drone/image-recognition/models/`
+read-only at `/app/models`. To use another directory, set `IMR_MODELS_DIR`
+(for example `./data/models`, relative to `drone/`). Run these commands from the repository root:
+
+```bash
+docker compose -f base_station/compose.yaml up --build -d
+docker compose -f drone/compose.yaml up --build -d
+```
+
+When the base station runs on a separate computer, set `RESULT_RECEIVER_HOST` and
+`VIDEO_RECEIVER_HOST` to its IP address before starting the drone services.
+Open `http://<base-station-ip>:8080` for the live video and person overlays.
+
+For a local test without Docker, keep the exported models in
+`drone/image-recognition/models/` and run from `drone/image-recognition`:
+
+```bash
+python pi/main.py --address tcp://localhost:5555 --person-confidence 0.5 --fire-confidence 0.5
+```
+
+Set `RESULT_RECEIVER_HOST=localhost` when the result receiver runs on the same PC.
+`--no-posture` works with both entry points. Main also accepts `--confidence` as an
+alias for `--person-confidence`, plus `--keep-records`, `--output-dir` and
+`--posture-margin`. Model preparation/downloads run on the PC using `pc/prepare_models.py`
+and `pc/export_onnx.py`; the Pi runtime loads the exported models offline.
+Older PyTorch options (`--pose`, `--track`, `--threads`, `--download-models`) do not
+apply to this runtime: person tracking is always enabled and ONNX uses three CPU threads.
+
+Run the entry point regression checks from `drone/image-recognition` with
+`python -m unittest discover -s tests -v`. They use test frames and model outputs,
+so no webcam or model weights are required.
+
 ## V4 - New Fire Detection Model
 
 Person tracking, MobileCLIP posture and a separate YOLO26n fire/smoke model.
@@ -91,7 +130,7 @@ Options: `--camera 1`, `--person-confidence 0.7`, `--fire-confidence 0.6`, `--in
 Defaults: one analysis per second, last 600 records in `drone/data/imr_records/`.
 Person and fire/smoke confidence thresholds are independent; both default to `0.5`.
 Without `fire_smoke.pt`, person tracking still runs; fire/smoke flags are `null` and the preview shows `n/a`.
-`pi/main.py` remains the ZeroMQ receiver mock used by Docker.
+The current `pi/main.py` is the ONNX ZeroMQ receiver described in V5 above.
 
 ## V3 - Person, Fire and Smoke Detection
 

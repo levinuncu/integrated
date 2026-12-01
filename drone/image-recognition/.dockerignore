@@ -1,0 +1,9 @@
+.venv*
+models/
+datasets/
+runs/
+tests/
+**/__pycache__/
+*.pt
+*.onnx
+*.onnx.data
