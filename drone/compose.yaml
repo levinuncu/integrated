@@ -24,7 +24,6 @@ services:
       dockerfile: ./build/Dockerfile
     volumes:
       - ./data/imr_records:/app/data/imr_records
-      - ${IMR_MODELS_DIR:-./image-recognition/models}:/app/models:ro
     environment:
       CAMERA_FRAMES_ADDRESS: ${CAMERA_FRAMES_ADDRESS:-tcp://camera-pipeline:${AI_FRAMES_PORT:-5555}}
       RESULT_RECEIVER_HOST: ${RESULT_RECEIVER_HOST:-host.docker.internal}

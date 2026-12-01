@@ -14,5 +14,6 @@ COPY pi/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY pi/ ./pi/
+COPY models/ ./models/
 
 CMD ["python3", "pi/main.py", "--output-dir", "/app/data/imr_records"]
