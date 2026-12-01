@@ -72,6 +72,7 @@ class VideoReceiver:
 
     def _build_pipeline(self) -> None:
         source = self._add("udpsrc", "drone-rtp-input")
+        source.set_property("address", "0.0.0.0")
         source.set_property("port", self._port)
         source.set_property("reuse", False)
         source.set_property(
