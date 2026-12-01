@@ -1,5 +1,5 @@
 .venv*
-models/
+models/**
 datasets/
 runs/
 tests/
@@ -7,3 +7,5 @@ tests/
 *.pt
 *.onnx
 *.onnx.data
+!models/*.onnx
+!models/*.onnx.data

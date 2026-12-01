@@ -8,7 +8,6 @@ __pycache__/
 
 # Downloaded model weights and generated results
 *.pt
-*.onnx
 *.onnx.data
 runs/
 datasets/
