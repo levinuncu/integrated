@@ -4,24 +4,28 @@ services:
       context: ./video-receiver
       dockerfile: ./build/Dockerfile
     ports:
-      - "5004:5004/udp"
+      - "${VIDEO_RECEIVER_PORT:-5004}:5004/udp"
     environment:
-      PORT: ${PORT:-5004}    
-      VIDEO_RELAY_HOST: ${VIDEO_RELAY_HOST:-media-server}
-      VIDEO_RELAY_PORT: ${VIDEO_RELAY_PORT:-5006}
+      # Container ports stay fixed; only published host ports are configurable.
+      PORT: "5004"
+      VIDEO_RELAY_HOST: media-server
+      VIDEO_RELAY_PORT: "5006"
+    depends_on:
+      - media-server
 
   result-receiver:
     build:
       context: ./result-receiver
       dockerfile: ./build/Dockerfile
     ports:
-      - "5005:5005/tcp"
+      - "${RESULT_RECEIVER_PORT:-5005}:5005/tcp"
       - "8765:8765/tcp"
     volumes:
       - ./data/imr_records:/records
     environment:
-      RESULT_PORT: ${RESULT_PORT:-5005}
-      RESULT_WEBSOCKET_PORT: ${RESULT_WEBSOCKET_PORT:-8765}
+      RESULT_PORT: "5005"
+      # The browser connects to the fixed published WebSocket port 8765.
+      RESULT_WEBSOCKET_PORT: "8765"
       RESULT_KEEP_SECONDS: ${RESULT_KEEP_SECONDS:-600}
 
   web-interface:
