@@ -3,7 +3,7 @@ from itertools import count
 from pathlib import Path
 from signal import SIGINT, SIGTERM, signal
 from threading import Event, Lock, Thread
-from time import monotonic, sleep
+from time import monotonic
 
 import gi
 
@@ -29,16 +29,20 @@ class Pipeline:
         recording: RollingRecording | None = None,
         stream_destination: StreamDestination | None = None,
         frame_publisher: FramePublisher | None = None,
+        video_bitrate_kbps: int = 5000,
     ) -> None:
         if min(rgb_frame_rate, thermal_frame_rate, ai_frame_rate) <= 0:
             raise ValueError("Frame rates must be positive")
         if ai_frame_rate > rgb_frame_rate:
             raise ValueError("AI frame rate cannot exceed RGB frame rate")
+        if video_bitrate_kbps <= 0:
+            raise ValueError("Video bitrate must be positive")
 
         Gst.init(None)
         self._rgb_camera = rgb_camera
         self._thermal_camera = thermal_camera
         self._rgb_frame_rate = rgb_frame_rate
+        self._video_bitrate_kbps = video_bitrate_kbps
         self._thermal_frame_rate = thermal_frame_rate
         self._ai_interval_ns = Gst.SECOND // ai_frame_rate
         self._frame_duration_ns = Gst.SECOND // rgb_frame_rate
@@ -52,7 +56,7 @@ class Pipeline:
         self._pipeline: Gst.Pipeline | None = None
         self._source: Gst.Element | None = None
         self._first_rgb_timestamp_ns: int | None = None
-        self._last_ai_timestamp_ns: int | None = None
+        self._last_ai_pts_ns: int | None = None
         self._ai_frame_count = 0
         self._callback_error: Exception | None = None
 
@@ -138,6 +142,11 @@ class Pipeline:
 
     def _create_video_branch(self, rgb_splitter: Gst.Element) -> None:
         queue = self._add("queue", "video-input-queue")
+        # Drop old raw frames if encoding falls behind instead of building latency.
+        queue.set_property("leaky", 2)
+        queue.set_property("max-size-buffers", 2)
+        queue.set_property("max-size-bytes", 0)
+        queue.set_property("max-size-time", 0)
         converter = self._add("videoconvert", "video-color-converter")
         encoder = self._add("x264enc", "h264-encoder")
         browser_caps = self._add("capsfilter", "browser-compatible-h264")
@@ -148,7 +157,7 @@ class Pipeline:
 
         h264_splitter = self._add("tee", "h264-splitter")
 
-        encoder.set_property("bitrate", 2000)
+        encoder.set_property("bitrate", self._video_bitrate_kbps)
         encoder.set_property("speed-preset", 1)
         encoder.set_property("tune", 0x04)
         encoder.set_property("key-int-max", self._rgb_frame_rate)
@@ -200,6 +209,12 @@ class Pipeline:
         queue.set_property("max-size-time", 0)
         queue.set_property("leaky", 2)
 
+        # Sample before scaling. Keep original PTS so frame IDs still match.
+        sample_pad = queue.get_static_pad("src")
+        if sample_pad is None:
+            raise RuntimeError("Cannot obtain AI sampling pad")
+        sample_pad.add_probe(Gst.PadProbeType.BUFFER, self._sample_ai_frame)
+
         scaler = self._add("videoscale", "ai-scaler")
         converter = self._add("videoconvert", "ai-color-converter")
         caps_filter = self._add("capsfilter", "ai-output-format")
@@ -217,6 +232,22 @@ class Pipeline:
 
         self._link(queue, scaler, converter, caps_filter, sink)
         self._connect_tee(splitter, queue)
+
+    def _sample_ai_frame(
+        self, _pad: Gst.Pad, info: Gst.PadProbeInfo,
+    ) -> Gst.PadProbeReturn:
+        buffer = info.get_buffer()
+        if buffer is None or buffer.pts == Gst.CLOCK_TIME_NONE:
+            return Gst.PadProbeReturn.DROP
+        if (
+            self._last_ai_pts_ns is not None
+            and buffer.pts - self._last_ai_pts_ns < self._ai_interval_ns
+        ):
+            with self._metadata_lock:
+                self._rgb_metadata.pop(buffer.pts, None)
+            return Gst.PadProbeReturn.DROP
+        self._last_ai_pts_ns = buffer.pts
+        return Gst.PadProbeReturn.OK
 
     def _push_rgb_frame(self, frame: CameraFrame) -> None:
         if not isinstance(frame.data, bytes):
@@ -258,12 +289,6 @@ class Pipeline:
                 return Gst.FlowReturn.OK
 
             frame_id, timestamp_ns = metadata
-            if (
-                self._last_ai_timestamp_ns is not None
-                and timestamp_ns - self._last_ai_timestamp_ns < self._ai_interval_ns
-            ):
-                return Gst.FlowReturn.OK
-            self._last_ai_timestamp_ns = timestamp_ns
 
             caps = sample.get_caps().get_structure(0)
             width = caps.get_value("width")
