@@ -3,8 +3,12 @@ from time import monotonic_ns
 from camera import Camera, CapturedData
 
 class RgbCamera(Camera):
-    def __init__(self, width: int = 640, height: int = 360) -> None:
+    def __init__(
+        self, width: int = 640, height: int = 360, frame_rate: int = 30,
+    ) -> None:
         super().__init__(camera_id="rgb", width=width, height=height)
+        if frame_rate <= 0:
+            raise ValueError("Camera frame rate must be positive")
 
         from picamera2 import Picamera2
 
@@ -15,6 +19,7 @@ class RgbCamera(Camera):
                 "size": (width, height),
                 "format": "BGR888",
             },
+            controls={"FrameRate": frame_rate},
         )
 
         self._camera.configure(configuration)
