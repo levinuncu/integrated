@@ -23,9 +23,9 @@ class Pipeline:
         self,
         rgb_camera: Camera,
         thermal_camera: Camera,
-        rgb_frame_rate: int = 10,
+        rgb_frame_rate: int = 30,
         thermal_frame_rate: float = 8,
-        ai_frame_rate: int = 2,
+        ai_frame_rate: int = 4,
         recording: RollingRecording | None = None,
         stream_destination: StreamDestination | None = None,
         frame_publisher: FramePublisher | None = None,
@@ -56,7 +56,7 @@ class Pipeline:
         self._pipeline: Gst.Pipeline | None = None
         self._source: Gst.Element | None = None
         self._first_rgb_timestamp_ns: int | None = None
-        self._last_ai_pts_ns: int | None = None
+        self._next_ai_pts_ns: int | None = None
         self._ai_frame_count = 0
         self._callback_error: Exception | None = None
 
@@ -240,13 +240,22 @@ class Pipeline:
         if buffer is None or buffer.pts == Gst.CLOCK_TIME_NONE:
             return Gst.PadProbeReturn.DROP
         if (
-            self._last_ai_pts_ns is not None
-            and buffer.pts - self._last_ai_pts_ns < self._ai_interval_ns
+            self._next_ai_pts_ns is not None
+            and buffer.pts < self._next_ai_pts_ns
         ):
             with self._metadata_lock:
                 self._rgb_metadata.pop(buffer.pts, None)
             return Gst.PadProbeReturn.DROP
-        self._last_ai_pts_ns = buffer.pts
+        if self._next_ai_pts_ns is None:
+            self._next_ai_pts_ns = buffer.pts + self._ai_interval_ns
+        else:
+            # Keep a fixed schedule so rounding to camera frames does not
+            # accumulate drift (e.g. 4 AI FPS from a 30 FPS camera).
+            # Skip missed slots instead of publishing a burst after a delay.
+            elapsed_slots = (
+                (buffer.pts - self._next_ai_pts_ns) // self._ai_interval_ns + 1
+            )
+            self._next_ai_pts_ns += elapsed_slots * self._ai_interval_ns
         return Gst.PadProbeReturn.OK
 
     def _push_rgb_frame(self, frame: CameraFrame) -> None:

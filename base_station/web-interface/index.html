@@ -69,6 +69,8 @@
         </label>
     </div>
 
+    <p>Wärmequellen: orange IR-Boxen. Die Position im Videobild ist ohne Kamerakalibrierung nur angenähert.</p>
+
     <div class="player">
         <iframe
             id="video"
@@ -82,6 +84,7 @@
     <div class="status">
         <span id="connection">KI: Verbinde...</span>
         <span id="persons">Personen: –</span>
+        <span id="heat-sources">Wärmequellen (IR): –</span>
         <span id="frame">Frame: –</span>
     </div>
 </main>
@@ -95,6 +98,7 @@
 
     const connectionStatus = document.getElementById("connection");
     const personStatus = document.getElementById("persons");
+    const heatSourceStatus = document.getElementById("heat-sources");
     const frameStatus = document.getElementById("frame");
     const showBoxes = document.getElementById("show-boxes");
 
@@ -137,6 +141,9 @@
 
                 personStatus.textContent =
                     `Personen: ${record.person_count}`;
+                const heatSources = getHeatSources(record);
+                heatSourceStatus.textContent =
+                    `Wärmequellen (IR): ${heatSources === null ? "–" : heatSources.length}`;
 
                 frameStatus.textContent =
                     `Frame: ${record.frame_id}`;
@@ -144,8 +151,10 @@
                 clearTimeout(detectionTimeout);
 
                 detectionTimeout = setTimeout(() => {
+                    latestRecord = null;
                     clearOverlay();
                     personStatus.textContent = "Personen: –";
+                    heatSourceStatus.textContent = "Wärmequellen (IR): –";
                 }, detectionTimeoutMs);
 
             } catch (error) {
@@ -156,8 +165,10 @@
         socket.onclose = () => {
             connectionStatus.textContent = "KI: Getrennt";
             clearTimeout(detectionTimeout);
+            latestRecord = null;
             clearOverlay();
             personStatus.textContent = "Personen: –";
+            heatSourceStatus.textContent = "Wärmequellen (IR): –";
 
             setTimeout(connectDetections, 2000);
         };
@@ -184,6 +195,53 @@
         for (const person of record.persons) {
             drawPerson(person);
         }
+
+        for (const source of getHeatSources(record) ?? []) {
+            drawHeatSource(source, record.thermal);
+        }
+    }
+
+    function getHeatSources(record) {
+        const thermal = record.thermal;
+        if (
+            !thermal ||
+            thermal.frame_stats === null ||
+            !Number.isInteger(thermal.width) || thermal.width <= 0 ||
+            !Number.isInteger(thermal.height) || thermal.height <= 0 ||
+            !Array.isArray(thermal.heat_sources)
+        ) {
+            return null;
+        }
+
+        return thermal.heat_sources.filter((source) => {
+            const box = source?.bbox;
+            return box &&
+                [box.x, box.y, box.width, box.height].every(Number.isFinite) &&
+                box.x >= 0 && box.y >= 0 &&
+                box.width > 0 && box.height > 0 &&
+                box.x + box.width <= thermal.width &&
+                box.y + box.height <= thermal.height;
+        });
+    }
+
+    function drawHeatSource(source, thermal) {
+        // IR boxes use sensor pixels, not the RGB coordinates used by persons.
+        // Scaling assumes matching fields of view; exact alignment needs calibration.
+        const scaleX = canvas.width / thermal.width;
+        const scaleY = canvas.height / thermal.height;
+        const box = source.bbox;
+        const temperature = Number.isFinite(source.max_c)
+            ? ` | max. ${source.max_c.toFixed(1)} °C`
+            : "";
+
+        drawBox(
+            box.x * scaleX,
+            box.y * scaleY,
+            (box.x + box.width) * scaleX,
+            (box.y + box.height) * scaleY,
+            "#ff7043",
+            `Wärmequelle (IR)${temperature}`
+        );
     }
 
     function drawPerson(person) {
@@ -215,22 +273,20 @@
 
         const color = colors[posture] ?? colors.unknown;
 
-        context.strokeStyle = color;
-        context.lineWidth = 2;
-
-        context.strokeRect(
-            left,
-            top,
-            right - left,
-            bottom - top
-        );
-
         const id = person.id ?? "-";
         const confidence = Number.isFinite(person.confidence)
             ? person.confidence.toFixed(2)
             : "-";
 
         const label = `ID ${id} | ${posture} | ${confidence}`;
+
+        drawBox(left, top, right, bottom, color, label);
+    }
+
+    function drawBox(left, top, right, bottom, color, label) {
+        context.strokeStyle = color;
+        context.lineWidth = 2;
+        context.strokeRect(left, top, right - left, bottom - top);
 
         context.font = "13px Arial";
 

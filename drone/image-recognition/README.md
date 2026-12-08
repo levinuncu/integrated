@@ -63,7 +63,7 @@ python pi/heat_source_demo.py --heat-very-hot-c 80             # Keep smaller re
 python pi/heat_source_demo.py --help                          # Show all options
 ```
 
-The demo and Compose load recorded temperatures from `drone/data/thermal/frames.csv` when present. To prepare more recordings, use the [dataset converter](pc/prepare_thermal_frames.py).
+The demo loads recorded temperatures from `drone/data/thermal/frames.csv` when present. Compose uses the real thermal camera over I²C. To prepare more demo recordings, use the [dataset converter](pc/prepare_thermal_frames.py).
 
 **Try the RGB webcam demo**
 
