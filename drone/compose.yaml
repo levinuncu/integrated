@@ -39,6 +39,6 @@ services:
       HEAT_ABSOLUTE_C: ${HEAT_ABSOLUTE_C:-55}
       HEAT_MIN_AREA: ${HEAT_MIN_AREA:-3}
       HEAT_VERY_HOT_C: ${HEAT_VERY_HOT_C:-80}
-      ONNX_NUM_THREADS: ${ONNX_NUM_THREADS:-1}
+      ONNX_NUM_THREADS: ${ONNX_NUM_THREADS:-2}
     extra_hosts:
       - "host.docker.internal:host-gateway"
