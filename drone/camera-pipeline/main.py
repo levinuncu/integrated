@@ -47,7 +47,7 @@ def main() -> None:
         rgb_camera=rgb_camera,
         thermal_camera=thermal_camera,
         rgb_frame_rate=video_frame_rate,
-        thermal_frame_rate=thermal_rate,
+        thermal_frame_rate=thermal_frame_rate,
         ai_frame_rate=4,
         video_bitrate_kbps=video_bitrate_kbps,
         stream_destination=destination,
