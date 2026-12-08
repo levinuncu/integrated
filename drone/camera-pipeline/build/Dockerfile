@@ -15,6 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     python3-zmq \
+    python3-pip \
+    i2c-tools \
     python3-gi \
     python3-gst-1.0 \
     python3-picamera2 \
@@ -25,6 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gstreamer1.0-plugins-ugly \
     gstreamer1.0-plugins-bad \
     && rm -rf /var/lib/apt/lists/*
+
+# M5Stack Thermal2 (I2C)
+RUN pip3 install --no-cache-dir --break-system-packages smbus2
 
 WORKDIR /app
 
