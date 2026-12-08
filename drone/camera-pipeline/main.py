@@ -11,7 +11,20 @@ from rolling_recording import RollingRecording
 
 
 def main() -> None:
-    rgb_camera = RgbCamera(width=640, height=360)
+    video_width = int(os.getenv("VIDEO_WIDTH", "1280"))
+    video_height = int(os.getenv("VIDEO_HEIGHT", "720"))
+    video_frame_rate = int(os.getenv("VIDEO_FPS", "30"))
+    video_bitrate_kbps = int(os.getenv("VIDEO_BITRATE_KBPS", "5000"))
+    if min(video_width, video_height, video_frame_rate, video_bitrate_kbps) <= 0:
+        raise ValueError("Video dimensions, FPS and bitrate must be positive")
+    if video_width % 32 or video_height % 2:
+        raise ValueError("Video width must be a multiple of 32 and height must be even")
+    if video_frame_rate < 2:
+        raise ValueError("VIDEO_FPS must be at least 2 for the AI branch")
+
+    rgb_camera = RgbCamera(
+        width=video_width, height=video_height, frame_rate=video_frame_rate,
+    )
     thermal_camera = FakeThermalCamera()
 
     receiver_host = os.getenv("VIDEO_RECEIVER_HOST", "").strip()
@@ -30,9 +43,10 @@ def main() -> None:
     pipeline = Pipeline(
         rgb_camera=rgb_camera,
         thermal_camera=thermal_camera,
-        rgb_frame_rate=10,
+        rgb_frame_rate=video_frame_rate,
         thermal_frame_rate=8,
         ai_frame_rate=2,
+        video_bitrate_kbps=video_bitrate_kbps,
         stream_destination=destination,
         frame_publisher=frame_publisher,
         recording=RollingRecording(
@@ -44,6 +58,11 @@ def main() -> None:
     )
 
     requested_frames = int(os.getenv("DRONE_FRAME_COUNT", "0"))
+    print(
+        f"Video: {video_width}x{video_height} at {video_frame_rate} FPS, "
+        f"H.264 {video_bitrate_kbps} kbit/s; AI: 640x360 at up to 2 FPS",
+        flush=True,
+    )
     pipeline.run(number_of_frames=requested_frames or None)
 
 
