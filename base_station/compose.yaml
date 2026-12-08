@@ -6,7 +6,6 @@ services:
     ports:
       - "${VIDEO_RECEIVER_PORT:-5004}:5004/udp"
     environment:
-      # Container ports stay fixed; only published host ports are configurable.
       PORT: "5004"
       VIDEO_RELAY_HOST: media-server
       VIDEO_RELAY_PORT: "5006"
@@ -24,7 +23,6 @@ services:
       - ./data/imr_records:/records
     environment:
       RESULT_PORT: "5005"
-      # The browser connects to the fixed published WebSocket port 8765.
       RESULT_WEBSOCKET_PORT: "8765"
       RESULT_KEEP_SECONDS: ${RESULT_KEEP_SECONDS:-600}
 
@@ -37,7 +35,6 @@ services:
     depends_on:
       - media-server
       - result-receiver
-    restart: unless-stopped
 
   media-server:
     image: bluenviron/mediamtx:1.21.3

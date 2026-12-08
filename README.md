@@ -21,3 +21,18 @@ docker compose -f drone/compose.yaml up --build -d
 ```
 
 Open: http://localhost:8889/drone/
+
+## AI Frame Rate
+
+Set `AI_FPS` in `drone/compose.yaml` (default: 4). It controls how many frames per
+second the camera pipeline sends to image recognition. Alternatively, override it
+when starting the containers:
+
+```sh
+AI_FPS=4 docker compose -f drone/compose.yaml up --build -d
+```
+
+Use a positive integer no greater than `VIDEO_FPS` (default: 30). Sampling follows
+the requested rate on average, even when `VIDEO_FPS` is not divisible by `AI_FPS`.
+Actual detection throughput depends on inference speed; slow consumers can drop
+frames.
