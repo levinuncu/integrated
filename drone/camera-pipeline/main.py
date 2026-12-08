@@ -14,7 +14,7 @@ def main() -> None:
     thermal_frame_rate = float(os.getenv("THERMAL_FPS", "8"))
     if not isfinite(thermal_frame_rate) or thermal_frame_rate <= 0:
         raise ValueError("THERMAL_FPS must be finite and positive")
-    thermal_camera = ThermalCamera(refresh_rate = thermal_frame_rate / 2)
+    thermal_camera = ThermalCamera(refresh_rate = int(thermal_frame_rate / 2))
 
     video_width = int(os.getenv("VIDEO_WIDTH", "1280"))
     video_height = int(os.getenv("VIDEO_HEIGHT", "720"))
