@@ -16,8 +16,7 @@ flowchart TD
     A --> B
     A --> C
     A --> D
-    A --> E["Heat Source Estimation (TODO)"]
-    T --> E
+    T --> E["Heat Source Detection"]
 
     B --> F["ONNX Runtime"]
     C --> F
@@ -32,6 +31,74 @@ flowchart TD
     I --> K["Store"]
 ```
 
+## V7 - Thermal Heat Source Detection
+
+The drone detects warm regions on the native 32 × 24 grid and includes them in its detection records. The PC demo shows a heatmap with boxes and temperatures. The drone currently uses `FakeThermalCamera` at 8 Hz by default. The physical MLX90640 adapter is set to 2 Hz.
+
+### Commands
+
+**Set up the PC**
+
+From `drone/image-recognition`, create the environment once. The PC commands below use this environment.
+
+```powershell
+python -m venv .venv-onnx                       # Create the environment
+.\.venv-onnx\Scripts\Activate.ps1               # Activate it in PowerShell
+python -m pip install -r pi/requirements.txt   # Install from the requirements file
+```
+
+**Try the heat-source demo**
+
+```sh
+python pi/heat_source_demo.py
+
+# Run any variant on its own
+python pi/heat_source_demo.py --fps 2                         # Replay 2 frames per second
+# --no-hotspots skips added hotspots
+# --heat-delta-c sets the required difference above the frame median in °C
+python pi/heat_source_demo.py --no-hotspots --heat-delta-c 1.5
+python pi/heat_source_demo.py --heat-absolute-c 55            # Absolute threshold in °C
+python pi/heat_source_demo.py --heat-min-area 3               # Minimum region size in pixels
+python pi/heat_source_demo.py --heat-very-hot-c 80             # Keep smaller regions if they reach 80 °C
+python pi/heat_source_demo.py --help                          # Show all options
+```
+
+The demo and Compose load recorded temperatures from `drone/data/thermal/frames.csv` when present. To prepare more recordings, use the [dataset converter](pc/prepare_thermal_frames.py).
+
+**Try the RGB webcam demo**
+
+```sh
+python pi/webcam_demo.py
+
+# --camera selects the webcam index, --interval sets seconds between analyses
+python pi/webcam_demo.py --camera 1 --interval 0.5
+# --person-confidence and --fire-confidence set separate detection thresholds
+python pi/webcam_demo.py --person-confidence 0.6 --fire-confidence 0.7
+python pi/webcam_demo.py --no-posture  # Skip posture classification
+python pi/webcam_demo.py --help        # Show all options
+```
+
+### How it works
+
+```mermaid
+flowchart LR
+    A["Recorded temperatures or synthetic background"] --> B["FakeThermalCamera<br/>Adds zero, one or several synthetic hotspots"]
+    B --> C["Find pixels above median + 5 °C<br/>or at least 55 °C"]
+    C --> D["Group neighboring pixels, including diagonals<br/>Keep ≥3 pixels or a peak ≥80 °C"]
+    D --> E["Frame stats and per-region boxes, areas and temperatures"]
+```
+
+The thresholds and synthetic hotspots are test values.
+
+**Dataset citation.** Haa-mim, S. M., Uddin, M. R., Rouf, A., Yasin, A., and Hasan, R. (2026). *A Dual-Head Convolutional Network for Joint Human Presence, Posture and Bounding-Box Estimation from Ultra-Low-Resolution Thermal Images*. SoCTA, Lecture Notes in Networks and Systems, Springer. [MLX90640 Thermal IR Dataset](https://github.com/abbasyasin1n2/mlx90640-thermal-ir-dataset#citation)
+
+## V6 - ONNX Models in Git
+
+A fresh checkout includes `yolo26n.onnx`, `fire_smoke.onnx` and
+`posture.onnx` in `models/`. The Docker build copies them into `/app/models`,
+replacing the Compose bind mount configured through `IMR_MODELS_DIR`. For initial
+setup, use the checked-in models directly. Use the PC export below to regenerate
+them after training or changing the posture viewpoint.
 
 ## V5 - ONNX Runtime
 
@@ -75,6 +142,7 @@ read-only at `/app/models`. To use another directory, set `IMR_MODELS_DIR`
 (for example `./data/models`, relative to `drone/`). Run these commands from the repository root:
 
 ```bash
+# -f selects the Compose file, --build builds images, -d runs in the background
 docker compose -f base_station/compose.yaml up --build -d
 docker compose -f drone/compose.yaml up --build -d
 ```
@@ -87,7 +155,10 @@ For a local test without Docker, keep the exported models in
 `drone/image-recognition/models/` and run from `drone/image-recognition`:
 
 ```bash
+# --address points to the ZeroMQ publisher
+# The confidence flags set separate thresholds for people and fire/smoke
 python pi/main.py --address tcp://localhost:5555 --person-confidence 0.5 --fire-confidence 0.5
+python pi/main.py --help  # Show all options, including thermal thresholds and record settings
 ```
 
 Set `RESULT_RECEIVER_HOST=localhost` when the result receiver runs on the same PC.
