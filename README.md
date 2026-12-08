@@ -36,3 +36,15 @@ Use a positive integer no greater than `VIDEO_FPS` (default: 30). Sampling follo
 the requested rate on average, even when `VIDEO_FPS` is not divisible by `AI_FPS`.
 Actual detection throughput depends on inference speed; slow consumers can drop
 frames.
+
+## Heat Source Overlay
+
+The live interface on port 8080 displays persons and orange thermal bounding boxes
+with the maximum temperature. Thermal detections are already included in the AI
+result JSON as `thermal.heat_sources`; the result receiver stores and broadcasts
+the complete record. Each source's `bbox` contains `x`, `y`, `width` and `height`
+in sensor pixels. The interface scales them using `thermal.width` and
+`thermal.height`. This is an approximate overlay: accurate alignment with the RGB
+video requires camera calibration for differences in field of view and position.
+Missing or invalid thermal readings display “–”, while valid readings without
+heat sources display zero. The bounding-box toggle controls both types of boxes.
