@@ -1,4 +1,6 @@
 **/*.mp4
 .vscode/
+__pycache__/
 drone/data/imr_records/*
 !drone/data/imr_records/.gitkeep
+drone/data/thermal/

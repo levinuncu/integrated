@@ -15,6 +15,7 @@ import zmq
 
 from detector import Detector, create_record
 from frame_wire import TOPIC, FrameMessage, decode_message
+from heat_sources import add_heat_source_arguments, detect_heat_sources, heat_source_config
 from image_posture import ImagePostureClassifier
 from record_buffer import RecordBuffer
 from result_sender import ResultSender
@@ -45,6 +46,7 @@ def parse_args() -> argparse.Namespace:
         default=Path(__file__).resolve().parents[2] / "data" / "imr_records",
     )
 
+    add_heat_source_arguments(parser)
     args = parser.parse_args()
 
     if not 0 < args.person_confidence <= 1:
@@ -55,6 +57,10 @@ def parse_args() -> argparse.Namespace:
         parser.error("--keep-records must be positive")
     if not isfinite(args.posture_margin) or not 0 <= args.posture_margin <= 2:
         parser.error("--posture-margin must be in [0, 2]")
+    try:
+        args.heat_config = heat_source_config(args)
+    except ValueError as error:
+        parser.error(str(error))
 
     return args
 
@@ -171,6 +177,28 @@ def main() -> None:
                 received_at_ns,
             )
 
+            thermal = frame.thermal
+            thermal_status = "missing"
+            if thermal is not None:
+                temperatures = np.asarray(thermal.temperatures_c, dtype=np.float32).reshape(
+                    thermal.height, thermal.width,
+                )
+                analysis = detect_heat_sources(temperatures, args.heat_config)
+                record["thermal"] = {
+                    "frame_id": thermal.frame_id,
+                    "timestamp_ns": thermal.timestamp_ns,
+                    "width": thermal.width,
+                    "height": thermal.height,
+                    "time_difference_ns": frame.time_difference_ns,
+                    **analysis,
+                }
+                if analysis["frame_stats"] is not None:
+                    sources = analysis["heat_sources"]
+                    record["ir_hotspot"] = bool(sources)
+                    thermal_status = f"{len(sources)} heat source(s)"
+                else:
+                    thermal_status = "no valid readings"
+
             # Classify the posture of each detected person.
             if image_posture is not None:
                 image_posture.apply(image, record)
@@ -197,9 +225,6 @@ def main() -> None:
 
             previous_detection_at = completed_at
 
-            thermal_status = (
-                "available" if frame.thermal is not None else "missing"
-            )
 
             print(
                 f"Frame #{frame.rgb.frame_id} | "

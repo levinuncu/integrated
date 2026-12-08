@@ -24,7 +24,7 @@ class Pipeline:
         rgb_camera: Camera,
         thermal_camera: Camera,
         rgb_frame_rate: int = 10,
-        thermal_frame_rate: int = 8,
+        thermal_frame_rate: float = 8,
         ai_frame_rate: int = 2,
         recording: RollingRecording | None = None,
         stream_destination: StreamDestination | None = None,

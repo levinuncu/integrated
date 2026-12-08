@@ -8,11 +8,14 @@ services:
     volumes:
       - /run/udev:/run/udev:ro
       - ./data/recordings:/recordings
+      - ./data/thermal:/thermal:ro
     environment:
       AI_PUBLISH_ADDRESS: ${AI_PUBLISH_ADDRESS:-tcp://0.0.0.0:${AI_FRAMES_PORT:-5555}}
       VIDEO_RECEIVER_HOST: ${VIDEO_RECEIVER_HOST:-host.docker.internal}
       VIDEO_RECEIVER_PORT: ${VIDEO_RECEIVER_PORT:-5004}
       DRONE_FRAME_COUNT: ${DRONE_FRAME_COUNT:-0}
+      THERMAL_MOCK_FPS: ${THERMAL_MOCK_FPS:-8}
+      THERMAL_MOCK_FRAMES: ${THERMAL_MOCK_FRAMES:-}
       RECORD_SEGMENT_SECONDS: ${RECORD_SEGMENT_SECONDS:-10}
       RECORD_KEEP_SECONDS: ${RECORD_KEEP_SECONDS:-600}
     extra_hosts:
@@ -28,5 +31,9 @@ services:
       CAMERA_FRAMES_ADDRESS: ${CAMERA_FRAMES_ADDRESS:-tcp://camera-pipeline:${AI_FRAMES_PORT:-5555}}
       RESULT_RECEIVER_HOST: ${RESULT_RECEIVER_HOST:-host.docker.internal}
       RESULT_RECEIVER_PORT: ${RESULT_RECEIVER_PORT:-5005}
+      HEAT_DELTA_C: ${HEAT_DELTA_C:-5}
+      HEAT_ABSOLUTE_C: ${HEAT_ABSOLUTE_C:-55}
+      HEAT_MIN_AREA: ${HEAT_MIN_AREA:-3}
+      HEAT_VERY_HOT_C: ${HEAT_VERY_HOT_C:-80}
     extra_hosts:
       - "host.docker.internal:host-gateway"

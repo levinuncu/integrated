@@ -66,7 +66,7 @@ def decode_message(parts: list[bytes]) -> FrameMessage:
         width = int(thermal_info["width"])
         height = int(thermal_info["height"])
         count = width * height
-        if count <= 0 or count > MAX_THERMAL_VALUES or len(parts[3]) != count * 4:
+        if width <= 0 or height <= 0 or count > MAX_THERMAL_VALUES or len(parts[3]) != count * 4:
             raise ValueError("Invalid thermal payload length")
         temperatures_c = struct.unpack(f"<{count}f", parts[3])
         thermal = ThermalFrame(
