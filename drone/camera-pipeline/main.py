@@ -3,8 +3,7 @@ import os
 from math import isfinite
 from pathlib import Path
 
-from cameras import RgbCamera
-from fake_cameras import FakeThermalCamera
+from cameras import RgbCamera, ThermalCamera
 from pipeline import Pipeline
 from frame_publisher import FramePublisher
 from stream_destination import StreamDestination
@@ -12,14 +11,10 @@ from rolling_recording import RollingRecording
 
 
 def main() -> None:
-    thermal_rate = float(os.getenv("THERMAL_MOCK_FPS", "8"))
-    if not isfinite(thermal_rate) or thermal_rate <= 0:
-        raise ValueError("THERMAL_MOCK_FPS must be finite and positive")
-    frames_path = os.getenv("THERMAL_MOCK_FRAMES")
-    default_frames = Path("/thermal/frames.csv")
-    thermal_camera = FakeThermalCamera(
-        Path(frames_path) if frames_path else default_frames if default_frames.is_file() else None,
-    )
+    thermal_frame_rate = float(os.getenv("THERMAL_FPS", "8"))
+    if not isfinite(thermal_frame_rate) or thermal_frame_rate <= 0:
+        raise ValueError("THERMAL_FPS must be finite and positive")
+    thermal_camera = ThermalCamera(refresh_rate = thermal_frame_rate / 2)
 
     video_width = int(os.getenv("VIDEO_WIDTH", "1280"))
     video_height = int(os.getenv("VIDEO_HEIGHT", "720"))
@@ -53,7 +48,7 @@ def main() -> None:
         thermal_camera=thermal_camera,
         rgb_frame_rate=video_frame_rate,
         thermal_frame_rate=thermal_rate,
-        ai_frame_rate=2,
+        ai_frame_rate=4,
         video_bitrate_kbps=video_bitrate_kbps,
         stream_destination=destination,
         frame_publisher=frame_publisher,
