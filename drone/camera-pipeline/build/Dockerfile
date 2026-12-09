@@ -32,6 +32,6 @@ RUN pip3 install --no-cache-dir --break-system-packages smbus2
 
 WORKDIR /app
 
-COPY camera.py cameras.py fake_cameras.py frame_bundle.py frame_publisher.py frame_synchronizer.py frame_wire.py main.py pipeline.py rolling_recording.py stream_destination.py ./
+COPY camera.py cameras.py fake_cameras.py frame_bundle.py frame_publisher.py frame_synchronizer.py frame_wire.py main.py pipeline.py rolling_recording.py stream_destination.py thermal_video.py ./
 
 CMD ["python3", "main.py"]

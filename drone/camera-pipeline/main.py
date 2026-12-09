@@ -8,6 +8,7 @@ from pipeline import Pipeline
 from frame_publisher import FramePublisher
 from stream_destination import StreamDestination
 from rolling_recording import RollingRecording
+from thermal_video import ThermalVideo
 
 
 def main() -> None:
@@ -40,6 +41,15 @@ def main() -> None:
         if receiver_host
         else None
     )
+    thermal_receiver_host = os.getenv("THERMAL_RECEIVER_HOST", receiver_host).strip()
+    thermal_destination = (
+        StreamDestination(
+            host=thermal_receiver_host,
+            port=int(os.getenv("THERMAL_RECEIVER_PORT", "5007")),
+        )
+        if thermal_receiver_host
+        else None
+    )
 
     publish_address = os.getenv("AI_PUBLISH_ADDRESS", "tcp://0.0.0.0:5555").strip()
     frame_publisher = FramePublisher(publish_address) if publish_address else None
@@ -52,6 +62,12 @@ def main() -> None:
         ai_frame_rate=ai_frame_rate,
         video_bitrate_kbps=video_bitrate_kbps,
         stream_destination=destination,
+        thermal_stream_destination=thermal_destination,
+        thermal_bitrate_kbps=int(os.getenv("THERMAL_BITRATE_KBPS", "512")),
+        thermal_video=ThermalVideo(
+            min_c=float(os.getenv("THERMAL_VIDEO_MIN_C", "0")),
+            max_c=float(os.getenv("THERMAL_VIDEO_MAX_C", "100")),
+        ),
         frame_publisher=frame_publisher,
         recording=RollingRecording(
             directory=Path("/recordings"),
@@ -67,6 +83,7 @@ def main() -> None:
         f"H.264 {video_bitrate_kbps} kbit/s; AI: 640x360 at up to {ai_frame_rate} FPS",
         flush=True,
     )
+    print(f"Thermal video: 320x240 at up to {thermal_frame_rate:g} FPS", flush=True)
     pipeline.run(number_of_frames=requested_frames or None)
 
 

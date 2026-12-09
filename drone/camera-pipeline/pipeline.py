@@ -1,5 +1,7 @@
 from collections import OrderedDict
+from fractions import Fraction
 from itertools import count
+from math import ceil, isfinite
 from pathlib import Path
 from signal import SIGINT, SIGTERM, signal
 from threading import Event, Lock, Thread
@@ -16,6 +18,7 @@ from frame_publisher import FramePublisher
 from frame_synchronizer import FrameSynchronizer
 from stream_destination import StreamDestination
 from rolling_recording import RollingRecording
+from thermal_video import ThermalVideo
 
 
 class Pipeline:
@@ -30,12 +33,16 @@ class Pipeline:
         stream_destination: StreamDestination | None = None,
         frame_publisher: FramePublisher | None = None,
         video_bitrate_kbps: int = 5000,
+        thermal_recording: RollingRecording | None = None,
+        thermal_stream_destination: StreamDestination | None = None,
+        thermal_video: ThermalVideo | None = None,
+        thermal_bitrate_kbps: int = 512,
     ) -> None:
-        if min(rgb_frame_rate, thermal_frame_rate, ai_frame_rate) <= 0:
+        if not isfinite(thermal_frame_rate) or min(rgb_frame_rate, thermal_frame_rate, ai_frame_rate) <= 0:
             raise ValueError("Frame rates must be positive")
         if ai_frame_rate > rgb_frame_rate:
             raise ValueError("AI frame rate cannot exceed RGB frame rate")
-        if video_bitrate_kbps <= 0:
+        if min(video_bitrate_kbps, thermal_bitrate_kbps) <= 0:
             raise ValueError("Video bitrate must be positive")
 
         Gst.init(None)
@@ -48,6 +55,16 @@ class Pipeline:
         self._frame_duration_ns = Gst.SECOND // rgb_frame_rate
         self._recording = recording or RollingRecording(Path("/recordings"))
         self._recording.cleanup()
+        self._thermal_recording = thermal_recording or RollingRecording(
+            self._recording.directory,
+            name="thermal",
+            segment_seconds=self._recording.segment_seconds,
+            keep_seconds=self._recording.keep_seconds,
+        )
+        self._thermal_recording.cleanup()
+        self._thermal_stream_destination = thermal_stream_destination
+        self._thermal_video = thermal_video or ThermalVideo()
+        self._thermal_bitrate_kbps = thermal_bitrate_kbps
         self._stream_destination = stream_destination
         self._frame_publisher = frame_publisher
 
@@ -55,7 +72,9 @@ class Pipeline:
 
         self._pipeline: Gst.Pipeline | None = None
         self._source: Gst.Element | None = None
+        self._thermal_source: Gst.Element | None = None
         self._first_rgb_timestamp_ns: int | None = None
+        self._first_thermal_timestamp_ns: int | None = None
         self._next_ai_pts_ns: int | None = None
         self._ai_frame_count = 0
         self._callback_error: Exception | None = None
@@ -101,17 +120,24 @@ class Pipeline:
 
                 if frame_number % (self._rgb_frame_rate * 10) == 0:
                     self._recording.cleanup()
+                    self._thermal_recording.cleanup()
 
                 self._raise_thermal_error()
                 self._raise_callback_error()
                 self._push_rgb_frame(self._rgb_camera.capture())
 
+            self._stop_thermal_reader()
+            self._raise_thermal_error()
             self._check_flow(self._source.emit("end-of-stream"))
+            assert self._thermal_source is not None
+            self._check_flow(self._thermal_source.emit("end-of-stream"))
             self._wait_for_eos()
             self._raise_callback_error()
         finally:
             self._stop_thermal_reader()
             self._pipeline.set_state(Gst.State.NULL)
+            self._recording.cleanup()
+            self._thermal_recording.cleanup()
             if self._frame_publisher is not None:
                 self._frame_publisher.close()
 
@@ -137,63 +163,107 @@ class Pipeline:
         splitter = self._add("tee", "rgb-splitter")
         self._link(self._source, splitter)
 
-        self._create_video_branch(splitter)
+        self._create_video_branch(
+            splitter, name="rgb", recording=self._recording,
+            destination=self._stream_destination,
+            bitrate_kbps=self._video_bitrate_kbps, frame_rate=self._rgb_frame_rate,
+        )
         self._create_ai_branch(splitter)
+        self._create_thermal_branch()
 
-    def _create_video_branch(self, rgb_splitter: Gst.Element) -> None:
-        queue = self._add("queue", "video-input-queue")
+    def _create_thermal_branch(self) -> None:
+        self._thermal_source = self._add("appsrc", "thermal-camera-input")
+        rate = Fraction(str(self._thermal_frame_rate)).limit_denominator(10000)
+        self._thermal_source.set_property("caps", Gst.Caps.from_string(
+            "video/x-raw,format=RGB,"
+            f"width={self._thermal_camera.width},height={self._thermal_camera.height},"
+            f"framerate={rate.numerator}/{rate.denominator}"
+        ))
+        self._thermal_source.set_property("format", Gst.Format.TIME)
+        self._thermal_source.set_property("is-live", True)
+        self._thermal_source.set_property("block", True)
+        self._thermal_source.set_property(
+            "max-bytes", self._thermal_camera.width * self._thermal_camera.height * 3 * 2
+        )
+        splitter = self._add("tee", "thermal-splitter")
+        self._link(self._thermal_source, splitter)
+        self._create_video_branch(
+            splitter, name="thermal", recording=self._thermal_recording,
+            destination=self._thermal_stream_destination,
+            bitrate_kbps=self._thermal_bitrate_kbps,
+            frame_rate=self._thermal_frame_rate,
+        )
+
+    def _create_video_branch(
+        self, splitter: Gst.Element, *, name: str,
+        recording: RollingRecording, destination: StreamDestination | None,
+        bitrate_kbps: int, frame_rate: float,
+    ) -> None:
+        queue = self._add("queue", f"{name}-video-input-queue")
         # Drop old raw frames if encoding falls behind instead of building latency.
         queue.set_property("leaky", 2)
         queue.set_property("max-size-buffers", 2)
         queue.set_property("max-size-bytes", 0)
         queue.set_property("max-size-time", 0)
-        converter = self._add("videoconvert", "video-color-converter")
-        encoder = self._add("x264enc", "h264-encoder")
-        browser_caps = self._add("capsfilter", "browser-compatible-h264")
+        converter = self._add("videoconvert", f"{name}-video-color-converter")
+        encoder = self._add("x264enc", f"{name}-h264-encoder")
+        browser_caps = self._add("capsfilter", f"{name}-browser-compatible-h264")
         browser_caps.set_property(
             "caps", Gst.Caps.from_string("video/x-h264,profile=baseline")
         )
-        parser = self._add("h264parse", "h264-parser")
+        parser = self._add("h264parse", f"{name}-h264-parser")
 
-        h264_splitter = self._add("tee", "h264-splitter")
+        h264_splitter = self._add("tee", f"{name}-h264-splitter")
 
-        encoder.set_property("bitrate", self._video_bitrate_kbps)
+        encoder.set_property("bitrate", bitrate_kbps)
         encoder.set_property("speed-preset", 1)
         encoder.set_property("tune", 0x04)
-        encoder.set_property("key-int-max", self._rgb_frame_rate)
+        encoder.set_property("key-int-max", ceil(frame_rate))
 
-        self._link(queue, converter, encoder, browser_caps, parser, h264_splitter)
-        self._connect_tee(rgb_splitter, queue)
+        if name == "thermal":
+            scaler = self._add("videoscale", "thermal-video-scaler")
+            scaler.set_property("method", 0)  # Nearest neighbour preserves sensor pixels.
+            size_caps = self._add("capsfilter", "thermal-video-size")
+            size_caps.set_property("caps", Gst.Caps.from_string(
+                "video/x-raw,format=I420,width=320,height=240"
+            ))
+            self._link(queue, converter, scaler, size_caps, encoder)
+        else:
+            self._link(queue, converter, encoder)
+        self._link(encoder, browser_caps, parser, h264_splitter)
+        self._connect_tee(splitter, queue)
 
-        self._create_recording_branch(h264_splitter)
-        if self._stream_destination is not None:
-            self._create_streaming_branch(h264_splitter, self._stream_destination)
+        self._create_recording_branch(h264_splitter, recording, name)
+        if destination is not None:
+            self._create_streaming_branch(h264_splitter, destination, name)
 
-    def _create_recording_branch(self, h264_splitter: Gst.Element) -> None:
-        queue = self._add("queue", "recording-queue")
-        parser = self._add("h264parse", "recording-h264-parser")
-        recorder = self._add("splitmuxsink", "mp4-ring-recorder")
+    def _create_recording_branch(
+        self, h264_splitter: Gst.Element, recording: RollingRecording, name: str,
+    ) -> None:
+        queue = self._add("queue", f"{name}-recording-queue")
+        parser = self._add("h264parse", f"{name}-recording-h264-parser")
+        recorder = self._add("splitmuxsink", f"{name}-mp4-ring-recorder")
 
-        self._recording.configure(recorder, Gst.SECOND)
+        recording.configure(recorder, Gst.SECOND)
 
         self._link(queue, parser, recorder)
         self._connect_tee(h264_splitter, queue)
 
     def _create_streaming_branch(
-        self, h264_splitter: Gst.Element, destination: StreamDestination
+        self, h264_splitter: Gst.Element, destination: StreamDestination, name: str,
     ) -> None:
-        queue = self._add("queue", "streaming-queue")
+        queue = self._add("queue", f"{name}-streaming-queue")
         queue.set_property("leaky", 2)
         queue.set_property("max-size-buffers", 4)
         queue.set_property("max-size-bytes", 0)
         queue.set_property("max-size-time", 0)
 
-        payloader = self._add("rtph264pay", "h264-rtp-packetizer")
+        payloader = self._add("rtph264pay", f"{name}-h264-rtp-packetizer")
         payloader.set_property("pt", 96)
         payloader.set_property("config-interval", -1)
         payloader.set_property("mtu", 1200)
 
-        network_sink = self._add("udpsink", "rtp-udp-output")
+        network_sink = self._add("udpsink", f"{name}-rtp-udp-output")
         network_sink.set_property("host", destination.host)
         network_sink.set_property("port", destination.port)
         network_sink.set_property("sync", False)
@@ -353,6 +423,7 @@ class Pipeline:
 
                 thermal_frame = self._thermal_camera.capture()
                 self._synchronizer.add_thermal_frame(thermal_frame)
+                self._push_thermal_frame(thermal_frame)
                 self._thermal_ready.set()
                 frame_number += 1
         except Exception as error:
@@ -362,7 +433,18 @@ class Pipeline:
     def _stop_thermal_reader(self) -> None:
         self._stop_thermal.set()
         if self._thermal_thread is not None:
-            self._thermal_thread.join(timeout=2)
+            self._thermal_thread.join(timeout=3)
+
+    def _push_thermal_frame(self, frame: CameraFrame) -> None:
+        pixels = self._thermal_video.render(frame)
+        if self._first_thermal_timestamp_ns is None:
+            self._first_thermal_timestamp_ns = frame.timestamp_ns
+        buffer = Gst.Buffer.new_allocate(None, len(pixels), None)
+        buffer.fill(0, pixels)
+        buffer.pts = frame.timestamp_ns - self._first_thermal_timestamp_ns
+        buffer.duration = round(Gst.SECOND / self._thermal_frame_rate)
+        assert self._thermal_source is not None
+        self._check_flow(self._thermal_source.emit("push-buffer", buffer))
 
     def _wait_for_eos(self) -> None:
         assert self._pipeline is not None

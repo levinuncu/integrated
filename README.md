@@ -5,12 +5,12 @@
 
 ## Base Station
 
-- `base_station/video-receiver/`: Receives the H.264 video stream from the drone via RTP/UDP, stores the last 10 minutes of video locally in a rolling buffer, and forwards the stream to MediaMTX for WebRTC playback.
+- `base_station/video-receiver/`: Receives the RGB and thermal H.264 streams via separate instances and forwards them to MediaMTX for recording and WebRTC playback.
 - `base_station/mediamtx.yml`: Configures the MediaMTX server to receive the forwarded video stream and make it available to browsers and other devices via WebRTC.
 
 ### Drone
 
-- `/drone/camera-pipeline/`: Captures RGB camera frames and thermal sensor data. The RGB stream is split into a video branch for H.264 encoding, local 10-minute rolling recording, and RTP/UDP streaming to the base station. The AI branch resizes and samples RGB frames, synchronizes them with thermal data, and sends the combined frames to the image-recognition service via ZeroMQ.
+- `/drone/camera-pipeline/`: Captures RGB camera frames and thermal sensor data. Both cameras have an H.264 video branch with local 10-minute rolling recording and RTP/UDP streaming to the base station. The AI branch resizes and samples RGB frames, synchronizes them with the original thermal measurements, and sends the combined frames to the image-recognition service via ZeroMQ.
 - `/drone/image-recognition/`: Receives synchronized RGB frames and thermal data via ZeroMQ. Runs image-recognition models to detect people, body positions, movement, fire, and potential heat sources. Produces structured detection results containing frame IDs and timestamps for further processing.
 
 ## Local Testing
@@ -20,7 +20,46 @@ docker compose -f base_station/compose.yaml up --build -d
 docker compose -f drone/compose.yaml up --build -d
 ```
 
-Open: http://localhost:8889/drone/
+The drone container requires Raspberry Pi camera and I2C hardware.
+Open http://localhost:8080/ for both live streams and detections, or view the
+individual WebRTC players at http://localhost:8889/drone/ and
+http://localhost:8889/thermal/.
+
+## Thermal Video and Rolling Buffers
+
+The thermal sensor's 32×24 temperature array is rendered with a fixed
+black/red/yellow/white palette and enlarged to 320×240 using nearest-neighbour
+scaling. This does not add sensor detail. Invalid temperatures appear magenta;
+values outside the configured range are clipped. The AI still receives the
+original temperatures. The recorded H.264 video is a visualization, not a
+radiometric archive from which exact temperatures can be recovered.
+
+| Stream | Base station UDP input | Internal MediaMTX UDP input | WebRTC path |
+| --- | --- | --- | --- |
+| RGB | 5004 | 5006 | `/drone` |
+| Thermal | 5007 | 5008 | `/thermal` |
+
+On the drone, set `VIDEO_RECEIVER_HOST` to the base station IP. Thermal uses the
+same host unless `THERMAL_RECEIVER_HOST` is set separately. The thermal UDP input
+can be changed with `THERMAL_RECEIVER_PORT` on both machines. Allow both video
+UDP ports through the base station firewall. Configure the base station's
+reachable IP in `webrtcAdditionalHosts` in `base_station/mediamtx.yml` and allow
+the existing WebRTC ports (8889/TCP, 8189/UDP or TCP).
+
+Thermal settings in `drone/compose.yaml`:
+
+- `THERMAL_FPS`: requested capture/video rate (default 8; actual rate depends on sensor).
+- `THERMAL_BITRATE_KBPS`: H.264 bitrate (default 512).
+- `THERMAL_VIDEO_MIN_C` / `THERMAL_VIDEO_MAX_C`: fixed color range (default 0 / 100 °C).
+- `RECORD_SEGMENT_SECONDS` / `RECORD_KEEP_SECONDS`: local segment length and
+  retention for both streams (default 10 / 600 seconds).
+
+The drone stores separate `rgb-*.mp4` and `thermal-*.mp4` segments under
+`drone/data/recordings/`. MediaMTX stores the streams under
+`base_station/data/recordings/drone/` and `base_station/data/recordings/thermal/`,
+with 10-second segments and `recordDeleteAfter: 10m` for each path. Retention is
+approximate at segment boundaries and cleanup intervals. MediaMTX playback
+remains available on port 9996 for both paths.
 
 ## AI Frame Rate
 

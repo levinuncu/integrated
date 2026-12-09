@@ -12,6 +12,19 @@ services:
     depends_on:
       - media-server
 
+  thermal-video-receiver:
+    build:
+      context: ./video-receiver
+      dockerfile: ./build/Dockerfile
+    ports:
+      - "${THERMAL_RECEIVER_PORT:-5007}:5004/udp"
+    environment:
+      PORT: "5004"
+      VIDEO_RELAY_HOST: media-server
+      VIDEO_RELAY_PORT: "5008"
+    depends_on:
+      - media-server
+
   result-receiver:
     build:
       context: ./result-receiver

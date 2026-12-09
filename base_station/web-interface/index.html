@@ -45,6 +45,11 @@
             pointer-events: none;
         }
 
+        .thermal-player {
+            max-width: 640px;
+            aspect-ratio: 4 / 3;
+        }
+
         .status {
             display: flex;
             gap: 24px;
@@ -87,12 +92,25 @@
         <span id="heat-sources">Wärmequellen (IR): –</span>
         <span id="frame">Frame: –</span>
     </div>
+
+    <h2>Wärmebildkamera</h2>
+    <p>32 × 24 Sensorpixel. Farbskala: Schwarz → Rot → Gelb → Weiß
+        (Standard: 0–100 °C, am Drohnenstream einstellbar).
+        Ungültige Messwerte erscheinen magenta.</p>
+    <div class="player thermal-player">
+        <iframe
+            id="thermal-video"
+            title="Wärmebild WebRTC Stream"
+            allow="autoplay; fullscreen"
+        ></iframe>
+    </div>
 </main>
 
 <script>
     const hostname = window.location.hostname;
 
     const video = document.getElementById("video");
+    const thermalVideo = document.getElementById("thermal-video");
     const canvas = document.getElementById("overlay");
     const context = canvas.getContext("2d");
 
@@ -110,6 +128,9 @@
     function connectVideo() {
         video.src =
             `http://${hostname}:8889/drone` +
+            "?controls=false&muted=true&autoplay=true";
+        thermalVideo.src =
+            `http://${hostname}:8889/thermal` +
             "?controls=false&muted=true&autoplay=true";
     }
 
