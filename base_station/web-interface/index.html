@@ -60,6 +60,16 @@
         .controls {
             margin: 18px 0;
         }
+
+        #analysis-report {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        #analysis-preview {
+            max-width: 100%;
+            height: auto;
+        }
     </style>
 </head>
 
@@ -104,6 +114,14 @@
             allow="autoplay; fullscreen"
         ></iframe>
     </div>
+
+    <div class="controls">
+        <button type="button" id="analyze">Letzte 15 Sekunden auswerten</button>
+        <p>Sendet die RGB-/Wärmebildansicht und ausgewählte AI Records an OpenRouter.</p>
+        <p id="analysis-status" role="status"></p>
+        <img id="analysis-preview" alt="Bildansicht, die das Modell ausgewertet hat" hidden>
+        <div id="analysis-report"></div>
+    </div>
 </main>
 
 <script>
@@ -124,6 +142,39 @@
 
     let latestRecord = null;
     let detectionTimeout = null;
+
+    const analyzeButton = document.getElementById("analyze");
+    const analysisStatus = document.getElementById("analysis-status");
+    const analysisPreview = document.getElementById("analysis-preview");
+    const analysisReport = document.getElementById("analysis-report");
+
+    analyzeButton.addEventListener("click", async () => {
+        analyzeButton.disabled = true;
+        analysisStatus.textContent = "Auswertung läuft …";
+        analysisPreview.hidden = true;
+        analysisPreview.removeAttribute("src");
+        analysisReport.textContent = "";
+        try {
+            const response = await fetch("/api/analyze", {
+                method: "POST",
+                headers: { "X-Analysis-Request": "1" },
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                analysisStatus.textContent = result.error ?? "Auswertung fehlgeschlagen.";
+                return;
+            }
+            const sources = result.image_sources.join(", ");
+            analysisStatus.textContent = `${result.record_count} AI Records · Bilder: ${sources}`;
+            analysisPreview.src = result.image_preview;
+            analysisPreview.hidden = false;
+            analysisReport.textContent = result.report;
+        } catch {
+            analysisStatus.textContent = "Der Analysedienst ist momentan nicht erreichbar.";
+        } finally {
+            analyzeButton.disabled = false;
+        }
+    });
 
     function connectVideo() {
         video.src =
