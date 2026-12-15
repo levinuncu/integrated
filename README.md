@@ -61,6 +61,28 @@ with 10-second segments and `recordDeleteAfter: 10m` for each path. Retention is
 approximate at segment boundaries and cleanup intervals. MediaMTX playback
 remains available on port 9996 for both paths.
 
+## Recordings Page
+
+http://localhost:8080/recordings.html plays the last 10 minutes recorded by
+MediaMTX (RGB or thermal) together with the stored AI results as bounding boxes.
+nginx (`base_station/nginx.conf`) makes both available on port 8080:
+
+- `/playback/` is proxied to the MediaMTX playback server (`/list`, `/get`).
+- `/api/records.jsonl` is the result receiver's rolling 10-minute JSONL file
+  (`base_station/data/imr_records/records.jsonl`).
+
+Choose a time range and click “Laden”. The clip is loaded completely into the
+browser (MediaMTX does not support range requests), so the full 10 minutes of
+RGB video are about 375 MB at 5 Mbit/s. The timeline below the video shows when
+persons, heat sources and fire/smoke were detected; click it to jump. The page
+can download the clip as `.mp4` and the matching AI results as `.json`.
+
+AI timestamps come from the drone clock, recordings from the base station clock.
+Keep both clocks synchronized (e.g. NTP/chrony on the Pi with the base station
+as server). The result receiver adds `received_at_ns` to each stored record; the
+page warns if the clocks differ by more than one second. Small differences can
+be corrected with the sync offset slider.
+
 ## AI Frame Rate
 
 Set `AI_FPS` in `drone/compose.yaml` (default: 4). It controls how many frames per
