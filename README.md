@@ -28,11 +28,13 @@ http://localhost:8889/thermal/.
 ## Thermal Video and Rolling Buffers
 
 The thermal sensor's 32×24 temperature array is rendered with a fixed
-black/red/yellow/white palette and enlarged to 320×240 using nearest-neighbour
+black/blue/cyan/yellow/red/white palette and enlarged to 320×240 using nearest-neighbour
 scaling. This does not add sensor detail. Invalid temperatures appear magenta;
 values outside the configured range are clipped. The AI still receives the
 original temperatures. The recorded H.264 video is a visualization, not a
 radiometric archive from which exact temperatures can be recovered.
+With the default 0–100 °C range, 20 °C is blue, 40 °C cyan, 60 °C yellow,
+and 80 °C red. This color mapping does not change heat detection thresholds.
 
 | Stream | Base station UDP input | Internal MediaMTX UDP input | WebRTC path |
 | --- | --- | --- | --- |
@@ -63,7 +65,7 @@ remains available on port 9996 for both paths.
 
 ## Recordings Page
 
-http://localhost:8080/recordings.html plays the last 10 minutes recorded by
+http://localhost:8080/recordings (also `/recordings.html`) plays the last 10 minutes recorded by
 MediaMTX (RGB or thermal) together with the stored AI results as bounding boxes.
 nginx (`base_station/nginx.conf`) makes both available on port 8080:
 
@@ -82,6 +84,19 @@ Keep both clocks synchronized (e.g. NTP/chrony on the Pi with the base station
 as server). The result receiver adds `received_at_ns` to each stored record; the
 page warns if the clocks differ by more than one second. Small differences can
 be corrected with the sync offset slider.
+
+## Scene Analysis
+
+The live page's analysis button shows the current step and elapsed time while
+loading AI records, extracting RGB/thermal snapshots and waiting for OpenRouter.
+`GET /api/analyze/status` exposes the service status. The progress bar tracks
+completed steps; it does not estimate model inference progress.
+Set `OPENROUTER_API_KEY` on the base station before starting the services.
+Startup, analysis steps, snapshot failures and completion/error messages appear in:
+
+```sh
+docker compose -f base_station/compose.yaml logs -f analysis
+```
 
 ## AI Frame Rate
 

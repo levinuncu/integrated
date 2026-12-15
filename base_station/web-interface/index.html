@@ -93,7 +93,7 @@
 <main>
     <nav>
         <a href="index.html" class="active">Live</a>
-        <a href="recordings.html">Aufnahmen</a>
+        <a href="/recordings">Aufnahmen</a>
     </nav>
 
     <h1>Drone Live Detection</h1>
@@ -125,8 +125,9 @@
     </div>
 
     <h2>Wärmebildkamera</h2>
-    <p>32 × 24 Sensorpixel. Farbskala: Schwarz → Rot → Gelb → Weiß
+    <p>32 × 24 Sensorpixel. Farbskala: Schwarz → Blau → Cyan → Gelb → Rot → Weiß
         (Standard: 0–100 °C, am Drohnenstream einstellbar).
+        Bei dieser Einstellung: 20 °C blau, 40 °C cyan, 60 °C gelb, 80 °C rot.
         Ungültige Messwerte erscheinen magenta.</p>
     <div class="player thermal-player">
         <iframe
@@ -140,6 +141,7 @@
         <button type="button" id="analyze">Letzte 15 Sekunden auswerten</button>
         <p>Sendet die RGB-/Wärmebildansicht und ausgewählte AI Records an OpenRouter.</p>
         <p id="analysis-status" role="status"></p>
+        <progress id="analysis-progress" max="5" value="0" aria-label="Analyseschritte" hidden></progress>
         <img id="analysis-preview" alt="Bildansicht, die das Modell ausgewertet hat" hidden>
         <div id="analysis-report"></div>
     </div>
@@ -168,6 +170,7 @@
     const analysisStatus = document.getElementById("analysis-status");
     const analysisPreview = document.getElementById("analysis-preview");
     const analysisReport = document.getElementById("analysis-report");
+    const analysisProgress = document.getElementById("analysis-progress");
 
     analyzeButton.addEventListener("click", async () => {
         analyzeButton.disabled = true;
@@ -175,24 +178,55 @@
         analysisPreview.hidden = true;
         analysisPreview.removeAttribute("src");
         analysisReport.textContent = "";
+        analysisProgress.hidden = false;
+        analysisProgress.value = 0;
+        const startedAt = performance.now();
+        let polling = true;
+        let statusTimer;
+        async function pollStatus() {
+            try {
+                const response = await fetch("/api/analyze/status", {
+                    cache: "no-store", signal: AbortSignal.timeout(3000),
+                });
+                if (!response.ok) throw new Error("Status unavailable");
+                const status = await response.json();
+                if (polling && status.state === "running") {
+                    const seconds = Math.floor((performance.now() - startedAt) / 1000);
+                    analysisStatus.textContent = `Schritt ${status.step}/${status.total_steps}: ${status.message} · ${seconds} s`;
+                    analysisProgress.value = Math.max(0, status.step - 1);
+                }
+            } catch {
+                if (polling) {
+                    analysisStatus.textContent = "Auswertung läuft; Fortschrittsanzeige momentan nicht erreichbar …";
+                }
+            } finally {
+                if (polling) statusTimer = setTimeout(pollStatus, 750);
+            }
+        }
+        statusTimer = setTimeout(pollStatus, 500);
         try {
             const response = await fetch("/api/analyze", {
                 method: "POST",
                 headers: { "X-Analysis-Request": "1" },
+                signal: AbortSignal.timeout(70000),
             });
             const result = await response.json();
+            polling = false;
             if (!response.ok) {
                 analysisStatus.textContent = result.error ?? "Auswertung fehlgeschlagen.";
                 return;
             }
             const sources = result.image_sources.join(", ");
-            analysisStatus.textContent = `${result.record_count} AI Records · Bilder: ${sources}`;
+            analysisStatus.textContent = `Analyse abgeschlossen · ${result.record_count} AI Records · Bilder: ${sources}`;
             analysisPreview.src = result.image_preview;
             analysisPreview.hidden = false;
             analysisReport.textContent = result.report;
         } catch {
             analysisStatus.textContent = "Der Analysedienst ist momentan nicht erreichbar.";
         } finally {
+            polling = false;
+            clearTimeout(statusTimer);
+            analysisProgress.hidden = true;
             analyzeButton.disabled = false;
         }
     });

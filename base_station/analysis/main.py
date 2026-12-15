@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
-from time import time_ns
+from time import monotonic, time_ns
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -25,6 +26,10 @@ WINDOW_SECONDS = 15
 RECORDING_DELAY_SECONDS = 3
 MAX_RECORDS = 8
 ANALYSIS_LOCK = Lock()
+STATUS_LOCK = Lock()
+LOGGER = logging.getLogger("analysis")
+STATUS = {"state": "idle", "step": 0, "total_steps": 5, "message": "Bereit."}
+STARTED_AT = None
 OPENROUTER_ERRORS = {
     400: "OpenRouter hat das Anfrageformat oder die Bilddaten abgelehnt.",
     401: "OpenRouter hat den API-Schlüssel abgelehnt.",
@@ -43,6 +48,20 @@ class AnalysisError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
         self.status = status
+
+
+def update_status(state, step, message):
+    with STATUS_LOCK:
+        STATUS.update(state=state, step=step, message=message)
+    LOGGER.info("%s [%s/5] %s", state, step, message)
+
+
+def analysis_status():
+    with STATUS_LOCK:
+        result = dict(STATUS)
+        if STARTED_AT is not None and result["state"] == "running":
+            result["elapsed_seconds"] = round(monotonic() - STARTED_AT, 1)
+        return result
 
 
 def openrouter_error(code, *, from_response_body=False):
@@ -92,6 +111,8 @@ def snapshot(path, start):
     )
     if result.returncode == 0 and result.stdout:
         return result.stdout
+    LOGGER.warning("Snapshot %s unavailable: %s", path,
+                   result.stderr.decode("utf-8", errors="replace")[-1500:])
     return None
 
 
@@ -142,6 +163,7 @@ def describe_scene(api_key, records, images, context):
 
 
 def analyze(api_key):
+    update_status("running", 1, "API-Konfiguration und AI Records prüfen …")
     if not api_key:
         raise AnalysisError(503, "Auf der Basisstation fehlt OPENROUTER_API_KEY.")
 
@@ -151,12 +173,15 @@ def analyze(api_key):
         raise AnalysisError(404, "Im Analysezeitraum sind keine AI Records vorhanden.")
 
     reference = records[len(records) // 2]
+    LOGGER.info("Selected %d AI records; reference frame %s", len(records), reference.get("frame_id"))
     start = timestamp(reference["timestamp_ns"])
     images = {}
-    for path, label in (("drone", "RGB"), ("thermal", "Wärmebild")):
+    for step, (path, label) in enumerate((("drone", "RGB"), ("thermal", "Wärmebild")), start=2):
+        update_status("running", step, f"{label} aus der Aufnahme laden …")
         try:
             image = snapshot(path, start)
         except subprocess.TimeoutExpired:
+            LOGGER.warning("Snapshot %s timed out after 8 seconds", path)
             image = None
         if image:
             images[label] = image
@@ -174,6 +199,7 @@ def analyze(api_key):
     if len(images) == 1:
         missing = "Wärmebild" if "RGB" in images else "RGB"
         context += f" Das {missing}-Bild fehlt. Kennzeichne den Befund als eingeschränkt."
+    update_status("running", 4, "Bildansicht vorbereiten …")
     report, preview = describe_scene(api_key, records, images, context)
     return {
         "report": report,
@@ -185,6 +211,7 @@ def analyze(api_key):
 
 
 def request_report(api_key, prompt, images):
+    update_status("running", 4, "OpenRouter wertet die Szene aus (bis zu 35 Sekunden) …")
     content = [{"type": "text", "text": prompt}]
     for label, image in images.items():
         content.extend([
@@ -232,7 +259,14 @@ def request_report(api_key, prompt, images):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/analyze/status":
+            self.reply(200, analysis_status())
+        else:
+            self.reply(404, {"error": "Unbekannter Endpunkt."})
+
     def do_POST(self):
+        global STARTED_AT
         if self.path != "/api/analyze":
             self.reply(404, {"error": "Unbekannter Endpunkt."})
             return
@@ -242,14 +276,21 @@ class Handler(BaseHTTPRequestHandler):
         if not ANALYSIS_LOCK.acquire(blocking=False):
             self.reply(409, {"error": "Eine Auswertung läuft bereits."})
             return
+        with STATUS_LOCK:
+            STARTED_AT = monotonic()
+        update_status("running", 0, "Analyse gestartet …")
         try:
             result = analyze(os.getenv("OPENROUTER_API_KEY", "").strip())
         except AnalysisError as error:
+            update_status("error", analysis_status()["step"], str(error))
             self.reply(error.status, {"error": str(error)})
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            self.log_error("Local analysis failed (%s)", type(error).__name__)
+        except Exception:
+            LOGGER.exception("Local analysis failed")
+            update_status("error", analysis_status()["step"], "Die Basisstation konnte die Analysedaten nicht lesen.")
             self.reply(500, {"error": "Die Basisstation konnte die Analysedaten nicht lesen."})
         else:
+            update_status("done", 5, "Analyse abgeschlossen.")
+            LOGGER.info("Analysis completed in %.1f seconds", monotonic() - STARTED_AT)
             self.reply(200, result)
         finally:
             ANALYSIS_LOCK.release()
@@ -265,4 +306,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    LOGGER.info("Analysis service listening on port 8000")
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()

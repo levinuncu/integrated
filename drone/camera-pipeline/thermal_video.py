@@ -26,10 +26,16 @@ class ThermalVideo:
             if not isfinite(temperature):
                 pixels.extend((255, 0, 255))
                 continue
-            # Fixed black -> red -> yellow -> white scale; clip outside the range.
+            # Fixed palette: room temperatures stay blue/cyan, red marks hotter areas.
             value = max(0.0, min(1.0, (temperature - self.min_c) / (self.max_c - self.min_c)))
+            colors = ((0, 0, 0), (0, 0, 255), (0, 255, 255),
+                      (255, 255, 0), (255, 0, 0), (255, 255, 255))
+            position = value * (len(colors) - 1)
+            index = min(int(position), len(colors) - 2)
+            fraction = position - index
             pixels.extend(
-                round(255 * max(0.0, min(1.0, value * 3 - channel)))
+                round(colors[index][channel] * (1 - fraction)
+                      + colors[index + 1][channel] * fraction)
                 for channel in range(3)
             )
         return bytes(pixels)
