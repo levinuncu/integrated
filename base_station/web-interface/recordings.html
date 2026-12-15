@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Drone Aufnahmen</title>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #15191f;
+            color: white;
+            font-family: Arial, sans-serif;
+        }
+
+        main {
+            max-width: 1100px;
+            margin: auto;
+        }
+
+        nav {
+            display: flex;
+            gap: 16px;
+            margin-bottom: 8px;
+        }
+
+        nav a {
+            color: #9fb3c8;
+            text-decoration: none;
+        }
+
+        nav a.active {
+            color: white;
+            font-weight: bold;
+        }
+
+        .panel {
+            background: #1d232b;
+            border-radius: 8px;
+            padding: 16px;
+            margin: 16px 0;
+        }
+
+        .row {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            align-items: center;
+            margin: 8px 0;
+        }
+
+        .label {
+            color: #9fb3c8;
+            min-width: 110px;
+        }
+
+        button,
+        select,
+        input,
+        .button {
+            background: #2b3440;
+            color: white;
+            border: 1px solid #3c4756;
+            border-radius: 6px;
+            padding: 6px 12px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+
+        button,
+        .button {
+            cursor: pointer;
+            text-decoration: none;
+        }
+
+        button:hover,
+        .button:hover {
+            background: #36414f;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        button.primary {
+            background: #2f6fde;
+            border-color: #2f6fde;
+        }
+
+        .button[aria-disabled="true"] {
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        .segmented button.selected {
+            background: #2f6fde;
+            border-color: #2f6fde;
+        }
+
+        .availability {
+            position: relative;
+            height: 14px;
+            background: #2b3440;
+            border-radius: 4px;
+            overflow: hidden;
+            flex: 1;
+            min-width: 200px;
+        }
+
+        .availability span {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            background: #45e887;
+            opacity: 0.6;
+        }
+
+        .availability span.selection {
+            background: #2f6fde;
+            opacity: 0.8;
+        }
+
+        .muted {
+            color: #9fb3c8;
+            font-size: 14px;
+        }
+
+        .warning {
+            color: #ffae42;
+        }
+
+        progress {
+            width: 240px;
+        }
+
+        .player {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: black;
+            overflow: hidden;
+        }
+
+        .player video,
+        .player canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .player canvas {
+            pointer-events: none;
+        }
+
+        .player .empty {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            color: #9fb3c8;
+        }
+
+        #timeline {
+            display: block;
+            width: 100%;
+            height: 56px;
+            margin-top: 8px;
+            background: #1d232b;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .legend {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+            font-size: 13px;
+            color: #9fb3c8;
+            margin-top: 6px;
+        }
+
+        .legend i {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 2px;
+            margin-right: 4px;
+        }
+
+        .status {
+            display: flex;
+            gap: 24px;
+            flex-wrap: wrap;
+            margin-top: 12px;
+        }
+
+        #offset {
+            width: 220px;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+    </style>
+</head>
+
+<body>
+<main>
+    <nav>
+        <a href="index.html">Live</a>
+        <a href="recordings.html" class="active">Aufnahmen</a>
+    </nav>
+
+    <h1>Aufnahmen der letzten 10 Minuten</h1>
+
+    <section class="panel">
+        <div class="row">
+            <span class="label">Kamera</span>
+            <span class="segmented" id="camera-select">
+                <button data-path="drone" class="selected">RGB</button>
+                <button data-path="thermal">Wärmebild</button>
+            </span>
+            <button id="refresh">Aktualisieren</button>
+        </div>
+
+        <div class="row">
+            <span class="label">Verfügbar</span>
+            <div class="availability" id="availability"></div>
+        </div>
+        <div class="row">
+            <span class="label"></span>
+            <span class="muted" id="availability-text">Lade Aufnahmeliste…</span>
+        </div>
+
+        <div class="row">
+            <span class="label">Zeitraum</span>
+            <button data-minutes="1">Letzte 1 min</button>
+            <button data-minutes="2">Letzte 2 min</button>
+            <button data-minutes="5">Letzte 5 min</button>
+            <button data-minutes="10">Letzte 10 min</button>
+        </div>
+
+        <div class="row">
+            <span class="label"></span>
+            <label>Von <input type="time" id="start-time" step="1"></label>
+            <label>Dauer
+                <select id="duration">
+                    <option value="30">30 s</option>
+                    <option value="60">1 min</option>
+                    <option value="120" selected>2 min</option>
+                    <option value="300">5 min</option>
+                    <option value="600">10 min</option>
+                </select>
+            </label>
+            <button id="load" class="primary">Laden</button>
+            <progress id="progress" hidden></progress>
+            <span class="muted" id="load-text"></span>
+        </div>
+    </section>
+
+    <div class="player" id="player">
+        <video id="video" controls muted playsinline></video>
+        <canvas id="overlay"></canvas>
+        <div class="empty" id="empty">Zeitraum wählen und „Laden“ klicken.</div>
+    </div>
+
+    <canvas id="timeline" title="Klicken zum Springen"></canvas>
+    <div class="legend">
+        <span><i style="background:#45e887"></i>Personen</span>
+        <span><i style="background:#ff7043"></i>Wärmequellen (IR)</span>
+        <span><i style="background:#ff3b3b"></i>Feuer</span>
+        <span><i style="background:#b0b7c0"></i>Rauch</span>
+    </div>
+
+    <div class="status">
+        <span id="clock">Zeit: –</span>
+        <span id="persons">Personen: –</span>
+        <span id="heat-sources">Wärmequellen (IR): –</span>
+        <span id="hazards">Feuer/Rauch: –</span>
+        <span id="frame">Frame: –</span>
+    </div>
+
+    <section class="panel">
+        <div class="row">
+            <label>
+                <input type="checkbox" id="show-boxes" checked>
+                Bounding Boxes anzeigen
+            </label>
+        </div>
+        <div class="row">
+            <span class="label">Sync-Versatz</span>
+            <input type="range" id="offset" min="-5" max="5" step="0.05" value="0">
+            <span id="offset-value">0.00 s</span>
+            <button id="offset-reset">Zurücksetzen</button>
+        </div>
+        <div class="row">
+            <span class="label"></span>
+            <span class="muted" id="clock-hint">
+                Verschiebt die KI-Ergebnisse gegenüber dem Video
+                (positiv = Boxen erscheinen später).
+            </span>
+            <button id="offset-auto" hidden>Abweichung übernehmen</button>
+        </div>
+        <div class="row">
+            <span class="label">Download</span>
+            <a class="button" id="download-video" aria-disabled="true">Video (.mp4)</a>
+            <button id="download-json" disabled>KI-Ergebnisse (.json)</button>
+            <a class="button" href="api/records.jsonl" download="ai_records_last_10min.jsonl">
+                Gesamter KI-Puffer (.jsonl)
+            </a>
+        </div>
+    </section>
+</main>
+
+<script>
+    // Same origin: nginx proxies /playback/ to MediaMTX and serves /api/.
+    const PLAYBACK = "playback";
+    const RECORDS_URL = "api/records.jsonl";
+    const MAX_DURATION_S = 600;
+
+    const video = document.getElementById("video");
+    const player = document.getElementById("player");
+    const empty = document.getElementById("empty");
+    const canvas = document.getElementById("overlay");
+    const context = canvas.getContext("2d");
+    const timeline = document.getElementById("timeline");
+    const timelineContext = timeline.getContext("2d");
+
+    const availability = document.getElementById("availability");
+    const availabilityText = document.getElementById("availability-text");
+    const startInput = document.getElementById("start-time");
+    const durationSelect = document.getElementById("duration");
+    const loadButton = document.getElementById("load");
+    const progress = document.getElementById("progress");
+    const loadText = document.getElementById("load-text");
+
+    const showBoxes = document.getElementById("show-boxes");
+    const offsetInput = document.getElementById("offset");
+    const offsetValue = document.getElementById("offset-value");
+    const offsetAuto = document.getElementById("offset-auto");
+    const clockHint = document.getElementById("clock-hint");
+    const downloadVideo = document.getElementById("download-video");
+    const downloadJson = document.getElementById("download-json");
+
+    const status = {
+        clock: document.getElementById("clock"),
+        persons: document.getElementById("persons"),
+        heat: document.getElementById("heat-sources"),
+        hazards: document.getElementById("hazards"),
+        frame: document.getElementById("frame"),
+    };
+
+    const postureColors = {
+        standing: "#45e887",
+        lying: "#ffae42",
+        sitting: "#5bbaff",
+        crouching: "#d38bff",
+        unknown: "#ffffff",
+    };
+
+    let path = "drone";
+    let ranges = [];          // [{startMs, endMs}] from MediaMTX /list
+    let records = [];         // all AI records, sorted by timestamp_ns
+    let recordTimesMs = [];   // drone timestamps in ms, same order
+    let maxGapMs = 600;       // how far a record may be from the video time
+    let clip = null;          // {path, startMs, durationS, blobUrl}
+    let loadController = null;
+
+    // ---------- Helpers ----------
+
+    function formatTime(ms, withMs = true) {
+        const date = new Date(ms);
+        const text = date.toLocaleTimeString("de-DE", { hour12: false });
+        return withMs
+            ? `${text}.${String(date.getMilliseconds()).padStart(3, "0")}`
+            : text;
+    }
+
+    function formatDuration(seconds) {
+        const total = Math.round(seconds);
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")} min`;
+    }
+
+    function fileStamp(ms) {
+        const d = new Date(ms);
+        const p = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_` +
+            `${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+    }
+
+    function offsetMs() {
+        return Number(offsetInput.value) * 1000;
+    }
+
+    function loadStoredOffset() {
+        try {
+            const stored = Number(localStorage.getItem("recordingOffsetS"));
+            if (Number.isFinite(stored)) {
+                offsetInput.value = stored;
+            }
+        } catch (_) {
+            // Storage can be unavailable; the default offset is fine.
+        }
+        updateOffsetLabel();
+    }
+
+    function storeOffset() {
+        try {
+            localStorage.setItem("recordingOffsetS", offsetInput.value);
+        } catch (_) {
+            // Ignore.
+        }
+    }
+
+    function updateOffsetLabel() {
+        offsetValue.textContent = `${Number(offsetInput.value).toFixed(2)} s`;
+    }
+
+    // ---------- Recording list ----------
+
+    async function refreshRanges() {
+        availabilityText.textContent = "Lade Aufnahmeliste…";
+
+        try {
+            const response = await fetch(
+                `${PLAYBACK}/list?path=${encodeURIComponent(path)}`,
+                { cache: "no-store" }
+            );
+            const body = await response.json();
+
+            if (!response.ok || !Array.isArray(body)) {
+                ranges = [];
+            } else {
+                ranges = body
+                    .map((entry) => {
+                        const startMs = Date.parse(entry.start);
+                        return {
+                            startMs,
+                            endMs: startMs + Number(entry.duration) * 1000,
+                        };
+                    })
+                    .filter((r) => Number.isFinite(r.startMs) && r.endMs > r.startMs)
+                    .sort((a, b) => a.startMs - b.startMs);
+            }
+        } catch (error) {
+            console.error("Cannot load recording list:", error);
+            ranges = [];
+        }
+
+        drawAvailability();
+
+        if (ranges.length === 0) {
+            availabilityText.textContent =
+                "Noch keine Aufnahmen für diese Kamera vorhanden.";
+            return;
+        }
+
+        availabilityText.textContent = ranges
+            .map((r) =>
+                `${formatTime(r.startMs, false)} – ${formatTime(r.endMs, false)} ` +
+                `(${formatDuration((r.endMs - r.startMs) / 1000)})`
+            )
+            .join(" · ");
+
+        if (!startInput.value) {
+            selectLastMinutes(Number(durationSelect.value) / 60);
+        }
+    }
+
+    function drawAvailability(selection = null) {
+        availability.replaceChildren();
+
+        if (ranges.length === 0) {
+            return;
+        }
+
+        const windowEnd = ranges[ranges.length - 1].endMs;
+        const windowStart = windowEnd - MAX_DURATION_S * 1000;
+        const toPercent = (ms) =>
+            Math.max(0, Math.min(100, (ms - windowStart) / (MAX_DURATION_S * 10)));
+
+        const addSpan = (startMs, endMs, className = "") => {
+            const span = document.createElement("span");
+            span.className = className;
+            span.style.left = `${toPercent(startMs)}%`;
+            span.style.width = `${toPercent(endMs) - toPercent(startMs)}%`;
+            availability.append(span);
+        };
+
+        for (const range of ranges) {
+            addSpan(range.startMs, range.endMs);
+        }
+
+        if (selection) {
+            addSpan(selection.startMs, selection.endMs, "selection");
+        }
+    }
+
+    function selectLastMinutes(minutes) {
+        if (ranges.length === 0) {
+            return;
+        }
+
+        const last = ranges[ranges.length - 1];
+        const durationMs = Math.min(minutes * 60_000, last.endMs - last.startMs);
+        const startMs = last.endMs - durationMs;
+
+        startInput.value = formatTime(startMs, false);
+        selectDuration(durationMs / 1000);
+        drawAvailability({ startMs, endMs: last.endMs });
+    }
+
+    function selectDuration(seconds) {
+        let option = [...durationSelect.options]
+            .find((o) => Math.abs(Number(o.value) - seconds) < 0.5);
+
+        if (!option) {
+            durationSelect.querySelectorAll("option[data-custom]")
+                .forEach((o) => o.remove());
+            option = new Option(formatDuration(seconds), String(seconds));
+            option.dataset.custom = "true";
+            durationSelect.add(option);
+        }
+        durationSelect.value = option.value;
+    }
+
+    // Resolve the time input (local time of day) to an absolute range
+    // inside one continuous recording.
+    function resolveSelection() {
+        if (ranges.length === 0 || !startInput.value) {
+            return null;
+        }
+
+        const [h, m, s = 0] = startInput.value.split(":").map(Number);
+        const reference = new Date(ranges[ranges.length - 1].endMs);
+        const candidate = new Date(reference);
+        candidate.setHours(h, m, s, 0);
+
+        // A time later than the newest recording belongs to the previous day.
+        if (candidate.getTime() > reference.getTime() + 1000) {
+            candidate.setDate(candidate.getDate() - 1);
+        }
+
+        let startMs = candidate.getTime();
+        const durationMs = Number(durationSelect.value) * 1000;
+
+        const range = ranges.find(
+            (r) => startMs >= r.startMs - 1000 && startMs < r.endMs
+        );
+
+        if (!range) {
+            return { error: "Zum gewählten Startzeitpunkt gibt es keine Aufnahme." };
+        }
+
+        startMs = Math.max(startMs, range.startMs);
+        const endMs = Math.min(startMs + durationMs, range.endMs);
+
+        return {
+            startMs,
+            durationS: (endMs - startMs) / 1000,
+            truncated: endMs < startMs + durationMs - 500,
+        };
+    }
+
+    // ---------- Loading video + AI results ----------
+
+    async function loadClip() {
+        const selection = resolveSelection();
+
+        if (!selection) {
+            loadText.textContent = "Keine Aufnahme verfügbar.";
+            return;
+        }
+        if (selection.error) {
+            loadText.textContent = selection.error;
+            return;
+        }
+
+        loadController?.abort();
+        loadController = new AbortController();
+
+        const url =
+            `${PLAYBACK}/get?path=${encodeURIComponent(path)}` +
+            `&start=${encodeURIComponent(new Date(selection.startMs).toISOString())}` +
+            `&duration=${selection.durationS.toFixed(3)}` +
+            "&format=mp4";
+
+        drawAvailability({
+            startMs: selection.startMs,
+            endMs: selection.startMs + selection.durationS * 1000,
+        });
+
+        loadButton.disabled = true;
+        progress.hidden = false;
+        progress.removeAttribute("value");
+        loadText.textContent = "Lade Video…";
+
+        try {
+            const [blob] = await Promise.all([
+                fetchWithProgress(url, loadController.signal),
+                loadRecords(),
+            ]);
+
+            if (clip?.blobUrl) {
+                URL.revokeObjectURL(clip.blobUrl);
+            }
+
+            clip = {
+                path,
+                startMs: selection.startMs,
+                durationS: selection.durationS,
+                blobUrl: URL.createObjectURL(blob),
+            };
+
+            video.src = clip.blobUrl;
+            empty.hidden = true;
+
+            downloadVideo.href = clip.blobUrl;
+            downloadVideo.download = `${path}_${fileStamp(clip.startMs)}.mp4`;
+            downloadVideo.setAttribute("aria-disabled", "false");
+            downloadJson.disabled = false;
+
+            const size = (blob.size / 1_000_000).toFixed(1);
+            loadText.textContent =
+                `${formatTime(clip.startMs, false)}, ${formatDuration(clip.durationS)}, ` +
+                `${size} MB, ${countClipRecords()} KI-Ergebnisse` +
+                (selection.truncated ? " (gekürzt: Aufnahme endet früher)" : "");
+
+            video.play().catch(() => {});
+        } catch (error) {
+            if (error.name !== "AbortError") {
+                console.error(error);
+                loadText.textContent = `Fehler beim Laden: ${error.message}`;
+            }
+        } finally {
+            loadButton.disabled = false;
+            progress.hidden = true;
+        }
+    }
+
+    // MediaMTX streams the MP4 without range support, so the whole clip
+    // is loaded into memory to allow free seeking.
+    async function fetchWithProgress(url, signal) {
+        const response = await fetch(url, { signal, cache: "no-store" });
+
+        if (!response.ok) {
+            let message = `HTTP ${response.status}`;
+            try {
+                message = (await response.json()).error ?? message;
+            } catch (_) {
+                // Not JSON.
+            }
+            throw new Error(message);
+        }
+
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0;
+
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) {
+                break;
+            }
+            chunks.push(value);
+            received += value.length;
+            loadText.textContent =
+                `Lade Video… ${(received / 1_000_000).toFixed(1)} MB`;
+        }
+
+        return new Blob(chunks, { type: "video/mp4" });
+    }
+
+    async function loadRecords() {
+        try {
+            const response = await fetch(RECORDS_URL, { cache: "no-store" });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+
+            const parsed = [];
+            for (const line of (await response.text()).split("\n")) {
+                if (!line.trim()) {
+                    continue;
+                }
+                try {
+                    const record = JSON.parse(line);
+                    if (Number.isFinite(record?.timestamp_ns)) {
+                        parsed.push(record);
+                    }
+                } catch (_) {
+                    // Skip a damaged line instead of dropping all results.
+                }
+            }
+
+            parsed.sort((a, b) => a.timestamp_ns - b.timestamp_ns);
+            records = parsed;
+            recordTimesMs = parsed.map((r) => r.timestamp_ns / 1e6);
+        } catch (error) {
+            console.error("Cannot load AI results:", error);
+            records = [];
+            recordTimesMs = [];
+        }
+
+        maxGapMs = estimateMaxGap();
+        updateClockHint();
+    }
+
+    // Boxes stay visible for 1.5 AI frame intervals (at least 500 ms).
+    function estimateMaxGap() {
+        const gaps = [];
+        for (let i = 1; i < recordTimesMs.length; i++) {
+            const gap = recordTimesMs[i] - recordTimesMs[i - 1];
+            if (gap > 0 && gap < 5000) {
+                gaps.push(gap);
+            }
+        }
+        if (gaps.length === 0) {
+            return 600;
+        }
+        gaps.sort((a, b) => a - b);
+        return Math.max(500, gaps[Math.floor(gaps.length / 2)] * 1.5);
+    }
+
+    // AI timestamps come from the drone clock, the recordings from the base
+    // station clock. received_at_ns (base station) shows a large difference.
+    function updateClockHint() {
+        const deltas = records
+            .filter((r) => Number.isFinite(r.received_at_ns))
+            .map((r) => (r.received_at_ns - r.timestamp_ns) / 1e9)
+            .sort((a, b) => a - b);
+
+        offsetAuto.hidden = true;
+
+        if (deltas.length < 5) {
+            return;
+        }
+
+        // Low percentile: records resent after a WLAN outage arrive late.
+        const estimate = deltas[Math.floor(deltas.length * 0.1)];
+
+        if (Math.abs(estimate) > 1) {
+            clockHint.innerHTML = "";
+            const text = document.createElement("span");
+            text.className = "warning";
+            text.textContent =
+                `Uhren von Drohne und Basisstation weichen ca. ` +
+                `${estimate.toFixed(1)} s voneinander ab (inkl. Übertragungszeit).`;
+            clockHint.append(text);
+            offsetAuto.hidden = false;
+            offsetAuto.onclick = () => {
+                offsetInput.value = Math.max(-5, Math.min(5, estimate)).toFixed(2);
+                if (Math.abs(estimate) > 5) {
+                    offsetInput.min = Math.floor(estimate - 5);
+                    offsetInput.max = Math.ceil(estimate + 5);
+                    offsetInput.value = estimate.toFixed(2);
+                }
+                onOffsetChange();
+            };
+        }
+    }
+
+    function clipRecordRange() {
+        if (!clip) {
+            return [0, 0];
+        }
+        const from = clip.startMs - offsetMs() - maxGapMs;
+        const to = clip.startMs + clip.durationS * 1000 - offsetMs() + maxGapMs;
+        return [lowerBound(from), lowerBound(to)];
+    }
+
+    function countClipRecords() {
+        const [from, to] = clipRecordRange();
+        return to - from;
+    }
+
+    function lowerBound(timeMs) {
+        let low = 0;
+        let high = recordTimesMs.length;
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            if (recordTimesMs[mid] < timeMs) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    function findRecord(videoTimeMs) {
+        if (records.length === 0) {
+            return null;
+        }
+
+        const target = videoTimeMs - offsetMs();
+        const index = lowerBound(target);
+        let best = null;
+
+        for (const candidate of [index - 1, index]) {
+            if (candidate < 0 || candidate >= records.length) {
+                continue;
+            }
+            const distance = Math.abs(recordTimesMs[candidate] - target);
+            if (distance <= maxGapMs && (!best || distance < best.distance)) {
+                best = { record: records[candidate], distance };
+            }
+        }
+
+        return best?.record ?? null;
+    }
+
+    // ---------- Overlay ----------
+
+    function render(mediaTime = video.currentTime) {
+        if (!clip) {
+            return;
+        }
+
+        const videoTimeMs = clip.startMs + mediaTime * 1000;
+        const record = findRecord(videoTimeMs);
+
+        status.clock.textContent = `Zeit: ${formatTime(videoTimeMs)}`;
+        drawOverlay(record);
+        updateStatus(record);
+        drawTimeline(mediaTime);
+    }
+
+    // Box coordinates are in source pixels (AI image or thermal video);
+    // the canvas itself is drawn at screen resolution for sharp labels.
+    let sourceWidth = 1;
+    let sourceHeight = 1;
+
+    function drawOverlay(record) {
+        const thermalView = clip?.path === "thermal";
+        const ratio = window.devicePixelRatio || 1;
+        const width = Math.round(canvas.clientWidth * ratio);
+        const height = Math.round(canvas.clientHeight * ratio);
+
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+        }
+
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (!record || !showBoxes.checked) {
+            return;
+        }
+
+        if (thermalView) {
+            // Thermal video is the sensor image scaled up, so IR boxes fit exactly.
+            sourceWidth = video.videoWidth || 320;
+            sourceHeight = video.videoHeight || 240;
+        } else if (record.image_width > 0 && record.image_height > 0) {
+            sourceWidth = record.image_width;
+            sourceHeight = record.image_height;
+        } else {
+            return;
+        }
+
+        context.setTransform(
+            ratio * canvas.clientWidth / sourceWidth, 0,
+            0, ratio * canvas.clientHeight / sourceHeight,
+            0, 0
+        );
+
+        if (!thermalView) {
+            for (const person of record.persons ?? []) {
+                drawPerson(person);
+            }
+            for (const item of record.fire_detections ?? []) {
+                drawXyxy(item, "#ff3b3b", "Feuer");
+            }
+            for (const item of record.smoke_detections ?? []) {
+                drawXyxy(item, "#b0b7c0", "Rauch");
+            }
+        }
+
+        for (const source of getHeatSources(record) ?? []) {
+            drawHeatSource(source, record.thermal);
+        }
+    }
+
+    function updateStatus(record) {
+        if (!record) {
+            status.persons.textContent = "Personen: –";
+            status.heat.textContent = "Wärmequellen (IR): –";
+            status.hazards.textContent = "Feuer/Rauch: –";
+            status.frame.textContent = "Frame: –";
+            return;
+        }
+
+        const heat = getHeatSources(record);
+        status.persons.textContent = `Personen: ${record.person_count ?? "–"}`;
+        status.heat.textContent =
+            `Wärmequellen (IR): ${heat === null ? "–" : heat.length}`;
+        status.hazards.textContent =
+            `Feuer/Rauch: ${record.fire_detected ? "Feuer" : "–"}` +
+            `${record.smoke_detected ? " / Rauch" : ""}`;
+        status.frame.textContent = `Frame: ${record.frame_id ?? "–"}`;
+    }
+
+    function getHeatSources(record) {
+        const thermal = record.thermal;
+        if (
+            !thermal ||
+            thermal.frame_stats === null ||
+            !Number.isInteger(thermal.width) || thermal.width <= 0 ||
+            !Number.isInteger(thermal.height) || thermal.height <= 0 ||
+            !Array.isArray(thermal.heat_sources)
+        ) {
+            return null;
+        }
+
+        return thermal.heat_sources.filter((source) => {
+            const box = source?.bbox;
+            return box &&
+                [box.x, box.y, box.width, box.height].every(Number.isFinite) &&
+                box.x >= 0 && box.y >= 0 &&
+                box.width > 0 && box.height > 0 &&
+                box.x + box.width <= thermal.width &&
+                box.y + box.height <= thermal.height;
+        });
+    }
+
+    function drawHeatSource(source, thermal) {
+        // On the RGB video this is approximate (no camera calibration).
+        const scaleX = sourceWidth / thermal.width;
+        const scaleY = sourceHeight / thermal.height;
+        const box = source.bbox;
+        const temperature = Number.isFinite(source.max_c)
+            ? ` | max. ${source.max_c.toFixed(1)} °C`
+            : "";
+
+        drawBox(
+            box.x * scaleX,
+            box.y * scaleY,
+            (box.x + box.width) * scaleX,
+            (box.y + box.height) * scaleY,
+            "#ff7043",
+            `Wärmequelle (IR)${temperature}`
+        );
+    }
+
+    function drawPerson(person) {
+        const box = person.bbox_xyxy;
+        if (!validXyxy(box)) {
+            return;
+        }
+
+        const posture = person.posture ?? "unknown";
+        const color = postureColors[posture] ?? postureColors.unknown;
+        const confidence = Number.isFinite(person.confidence)
+            ? person.confidence.toFixed(2)
+            : "-";
+
+        drawBox(...box, color, `ID ${person.id ?? "-"} | ${posture} | ${confidence}`);
+    }
+
+    function drawXyxy(item, color, name) {
+        if (!validXyxy(item.bbox_xyxy)) {
+            return;
+        }
+        const confidence = Number.isFinite(item.confidence)
+            ? ` | ${item.confidence.toFixed(2)}`
+            : "";
+        drawBox(...item.bbox_xyxy, color, `${name}${confidence}`);
+    }
+
+    function validXyxy(box) {
+        return Array.isArray(box) &&
+            box.length === 4 &&
+            box.every(Number.isFinite) &&
+            box[2] > box[0] &&
+            box[3] > box[1];
+    }
+
+    function drawBox(left, top, right, bottom, color, label) {
+        // Convert source pixels to canvas pixels, then draw unscaled so
+        // lines and labels keep their size on screen.
+        const transform = context.getTransform();
+        const ratio = window.devicePixelRatio || 1;
+        const x1 = left * transform.a;
+        const y1 = top * transform.d;
+        const x2 = right * transform.a;
+        const y2 = bottom * transform.d;
+
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+
+        context.strokeStyle = color;
+        context.lineWidth = 2 * ratio;
+        context.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+        context.font = `${13 * ratio}px Arial`;
+
+        const textWidth = context.measureText(label).width;
+        const padding = 5 * ratio;
+        const labelHeight = 20 * ratio;
+        const labelX = Math.max(
+            0,
+            Math.min(x1, canvas.width - textWidth - 2 * padding)
+        );
+        const labelY = Math.max(labelHeight, y1);
+
+        context.fillStyle = color;
+        context.fillRect(labelX, labelY - labelHeight, textWidth + 2 * padding, labelHeight);
+
+        context.fillStyle = "#000000";
+        context.fillText(label, labelX + padding, labelY - 6 * ratio);
+        context.restore();
+    }
+
+    // ---------- Detection timeline ----------
+
+    function drawTimeline(mediaTime = video.currentTime) {
+        const ratio = window.devicePixelRatio || 1;
+        const width = Math.round(timeline.clientWidth * ratio);
+        const height = Math.round(timeline.clientHeight * ratio);
+
+        if (timeline.width !== width || timeline.height !== height) {
+            timeline.width = width;
+            timeline.height = height;
+        }
+
+        timelineContext.clearRect(0, 0, width, height);
+
+        if (!clip || clip.durationS <= 0) {
+            return;
+        }
+
+        const durationMs = clip.durationS * 1000;
+        const toX = (timeMs) =>
+            ((timeMs + offsetMs() - clip.startMs) / durationMs) * width;
+
+        const lane = height / 4;
+        const [from, to] = clipRecordRange();
+
+        for (let i = from; i < to; i++) {
+            const record = records[i];
+            const x = toX(recordTimesMs[i]);
+            if (x < 0 || x > width) {
+                continue;
+            }
+
+            const persons = record.person_count ?? 0;
+            if (persons > 0) {
+                const barHeight = Math.min(persons, 4) / 4 * (2 * lane - 4);
+                timelineContext.fillStyle = "#45e887";
+                timelineContext.fillRect(x, 2 * lane - barHeight, Math.max(1, ratio), barHeight);
+            }
+
+            if ((getHeatSources(record) ?? []).length > 0) {
+                timelineContext.fillStyle = "#ff7043";
+                timelineContext.fillRect(x, 2 * lane + 2, Math.max(1, ratio), lane - 4);
+            }
+
+            if (record.fire_detected || record.smoke_detected) {
+                timelineContext.fillStyle = record.fire_detected ? "#ff3b3b" : "#b0b7c0";
+                timelineContext.fillRect(x, 3 * lane + 2, Math.max(1, ratio), lane - 4);
+            }
+        }
+
+        const playhead = (mediaTime / clip.durationS) * width;
+        timelineContext.fillStyle = "#ffffff";
+        timelineContext.fillRect(playhead - ratio, 0, 2 * ratio, height);
+    }
+
+    function seekFromTimeline(event) {
+        if (!clip) {
+            return;
+        }
+        const rect = timeline.getBoundingClientRect();
+        const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+        video.currentTime = fraction * clip.durationS;
+    }
+
+    // ---------- Render loop ----------
+
+    function startRenderLoop() {
+        if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
+            const onFrame = (_now, metadata) => {
+                render(metadata.mediaTime);
+                video.requestVideoFrameCallback(onFrame);
+            };
+            video.requestVideoFrameCallback(onFrame);
+        } else {
+            const onAnimationFrame = () => {
+                if (!video.paused) {
+                    render();
+                }
+                requestAnimationFrame(onAnimationFrame);
+            };
+            requestAnimationFrame(onAnimationFrame);
+        }
+    }
+
+    function onOffsetChange() {
+        updateOffsetLabel();
+        storeOffset();
+        render();
+    }
+
+    // ---------- Downloads ----------
+
+    function downloadRecords() {
+        if (!clip) {
+            return;
+        }
+
+        const [from, to] = clipRecordRange();
+        const startMs = clip.startMs - offsetMs();
+        const endMs = startMs + clip.durationS * 1000;
+        const selected = records
+            .slice(from, to)
+            .filter((r) => r.timestamp_ns / 1e6 >= startMs && r.timestamp_ns / 1e6 <= endMs);
+
+        const payload = {
+            camera_path: clip.path,
+            video_start: new Date(clip.startMs).toISOString(),
+            video_duration_s: clip.durationS,
+            sync_offset_s: offsetMs() / 1000,
+            record_count: selected.length,
+            records: selected,
+        };
+
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `ai_records_${fileStamp(clip.startMs)}.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    // ---------- Events ----------
+
+    document.querySelectorAll("#camera-select button").forEach((button) => {
+        button.addEventListener("click", () => {
+            document.querySelectorAll("#camera-select button")
+                .forEach((b) => b.classList.toggle("selected", b === button));
+            path = button.dataset.path;
+            startInput.value = "";
+            refreshRanges();
+        });
+    });
+
+    document.querySelectorAll("button[data-minutes]").forEach((button) => {
+        button.addEventListener("click", async () => {
+            await refreshRanges();
+            selectLastMinutes(Number(button.dataset.minutes));
+            loadClip();
+        });
+    });
+
+    document.getElementById("refresh").addEventListener("click", refreshRanges);
+    loadButton.addEventListener("click", loadClip);
+    downloadJson.addEventListener("click", downloadRecords);
+
+    offsetInput.addEventListener("input", onOffsetChange);
+    document.getElementById("offset-reset").addEventListener("click", () => {
+        offsetInput.min = -5;
+        offsetInput.max = 5;
+        offsetInput.value = 0;
+        onOffsetChange();
+    });
+
+    showBoxes.addEventListener("change", () => render());
+
+    video.addEventListener("loadedmetadata", () => {
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+            player.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+        }
+        render();
+    });
+    video.addEventListener("seeked", () => render());
+    video.addEventListener("timeupdate", () => {
+        if (video.paused) {
+            render();
+        }
+    });
+
+    let dragging = false;
+    timeline.addEventListener("pointerdown", (event) => {
+        dragging = true;
+        timeline.setPointerCapture(event.pointerId);
+        seekFromTimeline(event);
+    });
+    timeline.addEventListener("pointermove", (event) => {
+        if (dragging) {
+            seekFromTimeline(event);
+        }
+    });
+    timeline.addEventListener("pointerup", () => {
+        dragging = false;
+    });
+
+    window.addEventListener("resize", () => render());
+
+    loadStoredOffset();
+    startRenderLoop();
+    refreshRanges();
+    drawTimeline();
+</script>
+</body>
+</html>

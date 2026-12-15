@@ -60,11 +60,32 @@
         .controls {
             margin: 18px 0;
         }
+
+        nav {
+            display: flex;
+            gap: 16px;
+            margin-bottom: 8px;
+        }
+
+        nav a {
+            color: #9fb3c8;
+            text-decoration: none;
+        }
+
+        nav a.active {
+            color: white;
+            font-weight: bold;
+        }
     </style>
 </head>
 
 <body>
 <main>
+    <nav>
+        <a href="index.html" class="active">Live</a>
+        <a href="recordings.html">Aufnahmen</a>
+    </nav>
+
     <h1>Drone Live Detection</h1>
 
     <div class="controls">
