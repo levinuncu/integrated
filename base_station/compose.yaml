@@ -50,6 +50,16 @@ services:
     depends_on:
       - media-server
       - result-receiver
+      - analysis
+
+  analysis:
+    build: ./analysis
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes:
+      - ./data/imr_records:/records:ro
+    depends_on:
+      - media-server
 
   media-server:
     image: bluenviron/mediamtx:1.21.3
