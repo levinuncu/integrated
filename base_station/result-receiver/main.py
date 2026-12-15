@@ -97,6 +97,10 @@ class ResultReceiver:
         if self._records.contains_id(record_id):
             return {"accepted": True, "record_id": record_id}, False
 
+        # Base station clock at arrival. The recordings page uses it to
+        # estimate the clock difference between drone and base station.
+        record["received_at_ns"] = time_ns()
+
         try:
             saved = self._records.append(record)
         except (OSError, ValueError, TypeError) as error:
