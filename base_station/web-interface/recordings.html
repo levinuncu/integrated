@@ -314,6 +314,14 @@
             </a>
         </div>
     </section>
+    <section class="panel">
+        <button type="button" id="analyze-clip" disabled>Geladenen Clip auswerten</button>
+        <p class="muted">Lade den gewünschten Zeitraum. Bildstichproben und KI-Ergebnisse gehen an OpenRouter.</p>
+        <p id="analysis-window"></p>
+        <p id="analysis-status" role="status"></p>
+        <div id="analysis-report" style="white-space: pre-wrap"></div>
+        <img id="analysis-preview" alt="Ausgewertete Bildstichproben" style="max-width: 100%" hidden>
+    </section>
 </main>
 
 <script>
@@ -345,6 +353,7 @@
     const clockHint = document.getElementById("clock-hint");
     const downloadVideo = document.getElementById("download-video");
     const downloadJson = document.getElementById("download-json");
+    const analyzeClip = document.getElementById("analyze-clip");
 
     const status = {
         clock: document.getElementById("clock"),
@@ -570,6 +579,7 @@
 
     async function loadClip() {
         const selection = resolveSelection();
+        const clipPath = path;
 
         if (!selection) {
             loadText.textContent = "Keine Aufnahme verfügbar.";
@@ -584,7 +594,7 @@
         loadController = new AbortController();
 
         const url =
-            `${PLAYBACK}/get?path=${encodeURIComponent(path)}` +
+            `${PLAYBACK}/get?path=${encodeURIComponent(clipPath)}` +
             `&start=${encodeURIComponent(new Date(selection.startMs).toISOString())}` +
             `&duration=${selection.durationS.toFixed(3)}` +
             "&format=mp4";
@@ -605,12 +615,14 @@
                 loadRecords(),
             ]);
 
-            if (clip?.blobUrl) {
+            if (!clip) {
+                analyzeClip.disabled = false;
+            } else if (clip.blobUrl) {
                 URL.revokeObjectURL(clip.blobUrl);
             }
 
             clip = {
-                path,
+                path: clipPath,
                 startMs: selection.startMs,
                 durationS: selection.durationS,
                 blobUrl: URL.createObjectURL(blob),
@@ -620,7 +632,7 @@
             empty.hidden = true;
 
             downloadVideo.href = clip.blobUrl;
-            downloadVideo.download = `${path}_${fileStamp(clip.startMs)}.mp4`;
+            downloadVideo.download = `${clipPath}_${fileStamp(clip.startMs)}.mp4`;
             downloadVideo.setAttribute("aria-disabled", "false");
             downloadJson.disabled = false;
 
@@ -1137,6 +1149,49 @@
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
+
+    analyzeClip.addEventListener("click", async () => {
+        if (!clip) return;
+        const status = document.getElementById("analysis-status");
+        const report = document.getElementById("analysis-report");
+        const preview = document.getElementById("analysis-preview");
+        const duration = Number.isFinite(video.duration) && video.duration > 0
+            ? Math.min(video.duration, clip.durationS) : clip.durationS;
+        const start = Math.round(clip.startMs);
+        const end = start + Math.max(1, Math.round(duration * 1000));
+        const camera = clip.path === "thermal" ? "Wärmebild" : "RGB";
+        const format = (ms) => new Date(ms).toLocaleString("de-DE");
+        const offset = Math.round(offsetMs());
+        document.getElementById("analysis-window").textContent =
+            `${camera} · ${format(start)} bis ${format(end)} · ${formatDuration(duration)} · Sync-Versatz ${offset / 1000} s`;
+        analyzeClip.disabled = true;
+        status.textContent = "Auswertung läuft …";
+        report.textContent = "";
+        preview.hidden = true;
+        try {
+            const response = await fetch("/api/analyze", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Analysis-Request": "1" },
+                body: JSON.stringify({ path: clip.path, start_ms: start, end_ms: end, offset_ms: offset }),
+                signal: AbortSignal.timeout(70000),
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                status.textContent = result.error ?? "Auswertung fehlgeschlagen.";
+                return;
+            }
+            status.textContent = result.record_count
+                ? `Analyse abgeschlossen · ${result.record_count} KI-Records als Stichprobe`
+                : "Analyse abgeschlossen · Keine KI-Records verfügbar";
+            report.textContent = result.report;
+            preview.src = result.image_preview;
+            preview.hidden = false;
+        } catch {
+            status.textContent = "Der Analysedienst ist momentan nicht erreichbar.";
+        } finally {
+            analyzeClip.disabled = false;
+        }
+    });
 
     // ---------- Events ----------
 
