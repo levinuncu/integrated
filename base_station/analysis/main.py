@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -71,15 +72,18 @@ def openrouter_error(code, *, from_response_body=False):
     return AnalysisError(status, f"{message} ({label} {code})")
 
 
-def recent_records(end_ns):
-    start_ns = end_ns - WINDOW_SECONDS * SECOND_NS
+def recent_records(end_ns, start_ns=None, offset_ms=0):
+    if start_ns is None:
+        start_ns = end_ns - WINDOW_SECONDS * SECOND_NS
+    offset_ns = offset_ms * 1_000_000
     try:
         with RECORDS.open(encoding="utf-8") as source:
             records = [json.loads(line) for line in source if line.strip()]
     except FileNotFoundError:
         records = []
     records = sorted(
-        (record for record in records if start_ns <= record["timestamp_ns"] <= end_ns),
+        (record for record in records
+         if start_ns <= record["timestamp_ns"] + offset_ns < end_ns),
         key=lambda record: record["timestamp_ns"],
     )
     if len(records) <= MAX_RECORDS:
@@ -96,8 +100,8 @@ def timestamp(timestamp_ns):
     )
 
 
-def snapshot(path, start):
-    query = urlencode({"path": path, "start": start, "duration": 3})
+def snapshot(path, start, duration=3):
+    query = urlencode({"path": path, "start": start, "duration": duration})
     result = subprocess.run(
         [
             "ffmpeg", "-nostdin", "-loglevel", "error",
@@ -119,18 +123,22 @@ def snapshot(path, start):
 def combined_view(images):
     panel_width, panel_height = 768, 480
     header_height, gap = 38, 12
-    width = len(images) * panel_width + (len(images) - 1) * gap
-    view = Image.new("RGB", (width, panel_height + header_height), "#161c24")
+    columns = min(2, len(images))
+    rows = (len(images) + columns - 1) // columns
+    width = columns * panel_width + (columns - 1) * gap
+    row_height = header_height + panel_height
+    view = Image.new("RGB", (width, rows * (row_height + gap) - gap), "#161c24")
     draw = ImageDraw.Draw(view)
     font = ImageFont.load_default(size=20)
     for index, (label, jpeg) in enumerate(images.items()):
-        left = index * (panel_width + gap)
-        draw.text((left + 12, 8), label, fill="white", font=font)
+        row, column = divmod(index, columns)
+        left, top = column * (panel_width + gap), row * (row_height + gap)
+        draw.text((left + 12, top + 8), label, fill="white", font=font)
         with Image.open(BytesIO(jpeg)) as source:
             panel = ImageOps.contain(source.convert("RGB"), (panel_width, panel_height))
         view.paste(panel, (
             left + (panel_width - panel.width) // 2,
-            header_height + (panel_height - panel.height) // 2,
+            top + header_height + (panel_height - panel.height) // 2,
         ))
     with BytesIO() as output:
         view.save(output, format="JPEG", quality=90)
@@ -155,58 +163,77 @@ def describe_scene(api_key, records, images, context):
         "dich auf Beobachtungen und offene Fragen. Verwende die Abschnitte "
         "Lagebild, Belege und Unsicherheiten. "
         f"Kontext zur Aufnahme: {context} "
-        f"Sichtbare Panels von links nach rechts: {', '.join(images)}.\n"
+        f"Sichtbare Panels zeilenweise von links nach rechts: {', '.join(images)}.\n"
         "AI Records:\n" + json.dumps(records, ensure_ascii=False)
     )
     report = request_report(api_key, prompt, {"Ansicht für das Lagebild": preview})
     return report, preview
 
 
-def analyze(api_key):
+def analyze(api_key, window):
     update_status("running", 1, "API-Konfiguration und AI Records prüfen …")
     if not api_key:
         raise AnalysisError(503, "Auf der Basisstation fehlt OPENROUTER_API_KEY.")
 
-    end_ns = time_ns() - RECORDING_DELAY_SECONDS * SECOND_NS
-    records = recent_records(end_ns)
-    if not records:
+    start_ns = window["start_ms"] * 1_000_000
+    end_ns = window["end_ms"] * 1_000_000
+    records = recent_records(end_ns, start_ns, window["offset_ms"])
+    if not records and not window["path"]:
         raise AnalysisError(404, "Im Analysezeitraum sind keine AI Records vorhanden.")
 
-    reference = records[len(records) // 2]
-    LOGGER.info("Selected %d AI records; reference frame %s", len(records), reference.get("frame_id"))
-    start = timestamp(reference["timestamp_ns"])
+    duration_ns = end_ns - start_ns
+    if window["path"]:
+        count = min(3, (duration_ns + 60 * SECOND_NS - 1) // (60 * SECOND_NS))
+        points = [start_ns + duration_ns * (2 * i + 1) // (2 * count) for i in range(count)]
+    else:
+        points = [records[len(records) // 2]["timestamp_ns"]]
+
     images = {}
+    available_sources = set()
     for step, (path, label) in enumerate((("drone", "RGB"), ("thermal", "Wärmebild")), start=2):
         update_status("running", step, f"{label} aus der Aufnahme laden …")
-        try:
-            image = snapshot(path, start)
-        except subprocess.TimeoutExpired:
-            LOGGER.warning("Snapshot %s timed out after 8 seconds", path)
-            image = None
-        if image:
-            images[label] = image
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            snapshots = [
+                executor.submit(snapshot, path, timestamp(point),
+                                min(3, (end_ns - point) / SECOND_NS))
+                for point in points
+            ]
+            for point, future in zip(points, snapshots):
+                try:
+                    image = future.result()
+                except subprocess.TimeoutExpired:
+                    LOGGER.warning("Snapshot %s timed out after 8 seconds", path)
+                    continue
+                if image:
+                    available_sources.add(path)
+                    panel = f"{label} · ca. {timestamp(point)}" if window["path"] else label
+                    images[panel] = image
 
-    if not images:
+    if not images or (window["path"] and window["path"] not in available_sources):
         raise AnalysisError(404, "Zum Analysezeitraum ist kein Videobild verfügbar.")
 
     context = (
-        f"Aufnahmen derselben Situation wurden ab ungefähr {start} angefordert. "
-        f"Der nächstliegende ausgewählte AI Record ist Frame {reference.get('frame_id', 'unbekannt')}. "
+        f"Zeitfenster der Basisstation: {timestamp(start_ns)} bis {timestamp(end_ns)}. "
+        f"Bildstichproben ab ca. {', '.join(timestamp(point) for point in points)}. "
+        "Bilder und AI Records sind Stichproben. "
+        f"Zur Zuordnung werden {window['offset_ms']} ms zur Drohnenzeit addiert. "
         "Zeitliche Zuordnung zu den Records ist näherungsweise. RGB und Wärmebild "
         "sind räumlich nicht kalibriert. Eine Wärmequelle darf nur bei klarer "
         "Szenenübereinstimmung einem sichtbaren Objekt zugeordnet werden."
     )
-    if len(images) == 1:
-        missing = "Wärmebild" if "RGB" in images else "RGB"
-        context += f" Das {missing}-Bild fehlt. Kennzeichne den Befund als eingeschränkt."
+    if len(images) < 2 * len(points):
+        context += " Einige Kamerabilder fehlen. Kennzeichne den Befund als eingeschränkt."
+    if not records:
+        context += " Für den Clip liegen keine AI Records vor."
     update_status("running", 4, "Bildansicht vorbereiten …")
     report, preview = describe_scene(api_key, records, images, context)
     return {
         "report": report,
         "image_preview": preview,
         "image_sources": list(images),
-        "image_requested_at": start,
+        "image_requested_at": timestamp(points[0]),
         "record_count": len(records),
+        "window": window,
     }
 
 
@@ -273,17 +300,38 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Analysis-Request") != "1":
             self.reply(403, {"error": "Ungültige Analyseanfrage."})
             return
+        now_ms = time_ns() // 1_000_000
+        end_ms = now_ms - RECORDING_DELAY_SECONDS * 1000
+        window = {"start_ms": end_ms - WINDOW_SECONDS * 1000, "end_ms": end_ms,
+                  "offset_ms": 0, "path": None}
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= 2048:
+                raise ValueError
+            if length:
+                selection = json.loads(self.rfile.read(length))
+                start, end, offset = (selection[key] for key in ("start_ms", "end_ms", "offset_ms"))
+                path = selection["path"]
+                if (any(type(value) is not int for value in (start, end, offset))
+                        or not 0 <= start < end <= now_ms or end - start > 600_000
+                        or path not in ("drone", "thermal")):
+                    raise ValueError
+                window = {"start_ms": start, "end_ms": end, "offset_ms": offset, "path": path}
+        except (ValueError, KeyError, TypeError):
+            self.reply(400, {"error": "Ungültiger Aufnahmezeitraum."})
+            return
         if not ANALYSIS_LOCK.acquire(blocking=False):
             self.reply(409, {"error": "Eine Auswertung läuft bereits."})
             return
         with STATUS_LOCK:
             STARTED_AT = monotonic()
-        update_status("running", 0, "Analyse gestartet …")
+            STATUS.update(state="running", step=0, message="Analyse gestartet …",
+                          window=window, request_id=self.headers.get("X-Analysis-Id"))
         try:
-            result = analyze(os.getenv("OPENROUTER_API_KEY", "").strip())
+            result = analyze(os.getenv("OPENROUTER_API_KEY", "").strip(), window)
         except AnalysisError as error:
             update_status("error", analysis_status()["step"], str(error))
-            self.reply(error.status, {"error": str(error)})
+            self.reply(error.status, {"error": str(error), "window": window})
         except Exception:
             LOGGER.exception("Local analysis failed")
             update_status("error", analysis_status()["step"], "Die Basisstation konnte die Analysedaten nicht lesen.")

@@ -314,6 +314,14 @@
             </a>
         </div>
     </section>
+    <section class="panel">
+        <button type="button" id="analyze-clip" disabled>Geladenen Clip auswerten</button>
+        <p class="muted">Lade den gewünschten Zeitraum. Bildstichproben und KI-Ergebnisse gehen an OpenRouter.</p>
+        <p id="analysis-window"></p>
+        <p id="analysis-status" role="status"></p>
+        <div id="analysis-report" style="white-space: pre-wrap"></div>
+        <img id="analysis-preview" alt="Ausgewertete Bildstichproben" style="max-width: 100%" hidden>
+    </section>
 </main>
 
 <script>
@@ -345,6 +353,11 @@
     const clockHint = document.getElementById("clock-hint");
     const downloadVideo = document.getElementById("download-video");
     const downloadJson = document.getElementById("download-json");
+    const analyzeClip = document.getElementById("analyze-clip");
+    const analysisWindow = document.getElementById("analysis-window");
+    const analysisStatus = document.getElementById("analysis-status");
+    const analysisReport = document.getElementById("analysis-report");
+    const analysisPreview = document.getElementById("analysis-preview");
 
     const status = {
         clock: document.getElementById("clock"),
@@ -370,6 +383,7 @@
     let clip = null;
     let automaticStart = true;
     let requestController = null;
+    let analysisPending = false;
 
     // ---------- Helpers ----------
 
@@ -619,8 +633,9 @@
     }
 
     async function loadClip(selection, signal) {
+        const clipPath = path;
         const url =
-            `${PLAYBACK}/get?path=${encodeURIComponent(path)}` +
+            `${PLAYBACK}/get?path=${encodeURIComponent(clipPath)}` +
             `&start=${encodeURIComponent(selection.start)}` +
             `&duration=${selection.durationS}` +
             "&format=mp4";
@@ -637,7 +652,7 @@
 
         clearClip();
         clip = {
-            path,
+            path: clipPath,
             startMs: selection.startMs,
             durationS: selection.durationS,
             requestedDurationS: selection.requestedDurationS,
@@ -667,6 +682,12 @@
         downloadVideo.removeAttribute("href");
         downloadVideo.setAttribute("aria-disabled", "true");
         downloadJson.disabled = true;
+        analyzeClip.disabled = true;
+        analysisWindow.textContent = "";
+        analysisStatus.textContent = "";
+        analysisReport.textContent = "";
+        analysisPreview.hidden = true;
+        analysisPreview.removeAttribute("src");
         records = [];
         recordTimesMs = [];
         updateClockHint();
@@ -1166,6 +1187,55 @@
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
 
+    analyzeClip.addEventListener("click", async () => {
+        if (!clip || analyzeClip.disabled) {
+            return;
+        }
+        const analyzedClip = clip;
+        const duration = Math.min(analyzedClip.durationS, analyzedClip.listedDurationS);
+        const start = Math.round(analyzedClip.startMs);
+        const end = start + Math.max(1, Math.round(duration * 1000));
+        const camera = analyzedClip.path === "thermal" ? "Wärmebild" : "RGB";
+        const format = (ms) => new Date(ms).toLocaleString("de-DE");
+        const offset = Math.round(offsetMs());
+        analysisWindow.textContent =
+            `${camera} · ${format(start)} bis ${format(end)} · ${formatDuration(duration)} · Sync-Versatz ${offset / 1000} s`;
+        analysisPending = true;
+        analyzeClip.disabled = true;
+        analysisStatus.textContent = "Auswertung läuft …";
+        analysisReport.textContent = "";
+        analysisPreview.hidden = true;
+        try {
+            const response = await fetch("/api/analyze", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Analysis-Request": "1" },
+                body: JSON.stringify({ path: analyzedClip.path, start_ms: start, end_ms: end, offset_ms: offset }),
+                signal: AbortSignal.timeout(70000),
+            });
+            const result = await response.json();
+            if (clip !== analyzedClip) {
+                return;
+            }
+            if (!response.ok) {
+                analysisStatus.textContent = result.error ?? "Auswertung fehlgeschlagen.";
+                return;
+            }
+            analysisStatus.textContent = result.record_count
+                ? `Analyse abgeschlossen · ${result.record_count} KI-Records als Stichprobe`
+                : "Analyse abgeschlossen · Keine KI-Records verfügbar";
+            analysisReport.textContent = result.report;
+            analysisPreview.src = result.image_preview;
+            analysisPreview.hidden = false;
+        } catch {
+            if (clip === analyzedClip) {
+                analysisStatus.textContent = "Der Analysedienst ist momentan nicht erreichbar.";
+            }
+        } finally {
+            analysisPending = false;
+            analyzeClip.disabled = !clip || video.readyState === 0;
+        }
+    });
+
     // ---------- Events ----------
 
     function showClipSummary() {
@@ -1235,6 +1305,7 @@
         downloadVideo.download = `${clip.path}_${fileStamp(clip.startMs)}.mp4`;
         downloadVideo.setAttribute("aria-disabled", "false");
         downloadJson.disabled = false;
+        analyzeClip.disabled = analysisPending;
         if (loadText.textContent === "Öffne Video…") {
             showClipSummary();
         }
