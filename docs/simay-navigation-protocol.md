@@ -20,7 +20,7 @@ Beispiel für einen Raum mit drei Beacons.
 
 Für v1 schlagen wir Meter für alle Maße und Koordinaten vor. Werte sind endliche Zahlen, Achsenlängen sind positiv. Ein Punkt liegt je Achse zwischen `0` und der jeweiligen Länge. `z=0` liegt am Boden und `z` wächst nach oben. Den physischen Ursprung und die Richtungen von `x` und `y` stimmen wir anhand der Beacon-Positionen ab.
 
-Die Basisstation zeichnet daraus eine Draufsicht mit Raumgrenzen und Beacons. Der Pin bestimmt `x` und `y`. Das Startkommando braucht auch `z`. Für v1 bietet sich eine gemeinsam festgelegte Zielhöhe an, die die Oberfläche beim Pin anzeigt. Simays Programm prüft das vollständige Ziel und die `room_id` gegen die aktuelle Raumkonfiguration.
+Die Basisstation zeichnet daraus eine Draufsicht mit Raumgrenzen und Beacons. Der Pin bestimmt `x` und `y`. Das Startkommando braucht auch `z`. Der Bediener trägt die Zielhöhe in der Missionsansicht ein. Simays Programm prüft das vollständige Ziel und die `room_id` gegen die aktuelle Raumkonfiguration.
 
 ## Befehle vom Drohnendienst
 
@@ -84,11 +84,11 @@ Weitere vorgeschlagene Fehlercodes sind `room_mismatch`, `invalid_goal`, `unknow
 ## Wiederverbindung und Wiederholungen
 
 - Nach Empfang von `room` fragt der Drohnendienst `get_status` ab. So kennt er beim Einstieg den aktuellen Stand und erkennt nach einer Wiederverbindung auch eine zwischenzeitliche Ankunft oder Rückkehr.
-- Wenn eine Antwort ausbleibt, verwendet eine Wiederholung dieselbe `request_id` und denselben Inhalt. Simays Programm liefert für bekannte Anfragen die ursprüngliche Antwort erneut. Pro `mission_id` wird jeder der beiden Befehle höchstens einmal ausgeführt.
+- Wenn eine Antwort ausbleibt, gleicht der Drohnendienst den Zustand über `get_status` ab. Der Bridge-Dienst sendet den Befehl einmal. Falls dieselbe Anfrage künftig wiederholt wird, behält sie ihre `request_id` und ihren Inhalt. Simays Programm liefert für bekannte Anfragen die ursprüngliche Antwort erneut.
 - Geht der Missionsstatus beim Neustart von Simays Programm verloren, bleibt der Status in der Basisstation ungeklärt, bis der Bediener den Zustand geprüft hat. Ein erneuter Start erfordert einen neuen ausdrücklichen Bedienbefehl.
 
 ## Gemeinsam bestätigen
 
 - **Raumkoordinaten** mit Einheit, physischem Ursprung und Achsenrichtung. Ein Beispieldatensatz mit den echten Beacon-Kennungen hilft bei der Prüfung.
-- **Zielhöhe** für einen Pin in der Draufsicht und die Kriterien für `arrived` und `home`.
+- **Zulässiger Höhenbereich** und die Kriterien für `arrived` und `home`.
 - **Socket-Pfad und Prozessstart** auf dem Pi sowie das gewünschte Verhalten von Simays Programm bei Verbindungsverlust und Neustart.

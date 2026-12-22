@@ -1,4 +1,16 @@
 services:
+  mission-bridge:
+    profiles: [navigation]
+    build: ./mission-bridge
+    volumes:
+      - ${NAVIGATION_SOCKET_DIR:-/run/integrated-sensors}:/run/integrated-sensors
+    environment:
+      MISSION_CONTROL_URL: ${MISSION_CONTROL_URL:-http://host.docker.internal:8011}
+      MISSION_LINK_TOKEN: ${MISSION_LINK_TOKEN:-}
+      NAVIGATION_SOCKET: /run/integrated-sensors/${NAVIGATION_SOCKET_NAME:-navigation.sock}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
   mission-demo:
     profiles: [mission-demo]
     build: ./mission-demo

@@ -1,4 +1,13 @@
 services:
+  mission-control:
+    profiles: [navigation]
+    build: ./mission-control
+    ports:
+      - "${MISSION_CONTROL_BIND:-127.0.0.1}:${MISSION_CONTROL_PORT:-8011}:8011/tcp"
+    environment:
+      MISSION_OPERATOR_TOKEN: ${MISSION_OPERATOR_TOKEN:-}
+      MISSION_LINK_TOKEN: ${MISSION_LINK_TOKEN:-}
+
   mission-demo:
     profiles: [mission-demo]
     build: ./mission-demo

@@ -98,6 +98,41 @@ Startup, analysis steps, snapshot failures and completion/error messages appear 
 docker compose -f base_station/compose.yaml logs -f analysis
 ```
 
+## Navigation
+
+The **Missionen** page renders the room and beacons reported by the navigation
+program. Select a pin on the map or enter X and Y, then enter the target height
+Z in metres. After the program reports arrival, the return button sends the
+mission ID. When it reports `home`, the page is ready for the next target.
+
+On the base station, set distinct `MISSION_OPERATOR_TOKEN` and
+`MISSION_LINK_TOKEN` values and set `MISSION_CONTROL_BIND` to the address
+reachable from the Pi. The default published port is `8011`.
+
+```sh
+docker compose -f base_station/compose.yaml --profile navigation up --build -d
+docker compose -f base_station/compose.yaml exec web-interface nginx -s reload
+```
+
+On the Pi, use the same `MISSION_LINK_TOKEN` and set `MISSION_CONTROL_URL` to
+the base station address, including the port. Run Simay's program with its Unix
+socket in `/run/integrated-sensors/navigation.sock`. With a different host
+directory or socket name, set `NAVIGATION_SOCKET_DIR` or
+`NAVIGATION_SOCKET_NAME` before starting the bridge.
+
+```sh
+docker compose -f drone/compose.yaml up --build -d mission-bridge
+```
+
+Open `http://<base-station-ip>:8080/missions` and enter the operator token.
+The link uses HTTP on the local test network. The browser uses the operator
+token and the drone bridge uses the separate link token.
+
+See the [local socket protocol](docs/simay-navigation-protocol.md) for the
+room, command and status formats. After a socket reconnect, the bridge
+requests the current status before accepting commands. An unconfirmed start
+is never replayed automatically.
+
 ## Mission Communication Demo
 
 The base station holds one mission at a time. The drone polls the base station

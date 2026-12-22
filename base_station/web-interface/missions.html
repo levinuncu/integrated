@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Missionen · Basisstation</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --surface: #1c232d;
+            --border: #354354;
+            --muted: #a9bacd;
+            --accent: #6ea8f7;
+        }
+
+        * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        body {
+            margin: 0;
+            background: #15191f;
+            color: #eef4fc;
+            font-family: system-ui, sans-serif;
+        }
+
+        main { max-width: 1160px; margin: auto; padding: 24px; }
+        nav { display: flex; flex-wrap: wrap; gap: 20px; }
+        nav a { color: var(--muted); text-decoration: none; }
+        nav a[aria-current] { color: #fff; font-weight: 650; }
+        h1 { font-size: clamp(2rem, 5vw, 3rem); margin: 0; letter-spacing: -.04em; }
+        h2 { font-size: 1.15rem; margin: 0; }
+        p { margin: 0; }
+
+        .heading, .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .heading { margin: 30px 0 18px; }
+        .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(292px, .42fr); gap: 16px; }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            min-width: 0;
+            padding: 18px;
+        }
+
+        .subtle, .unit { color: var(--muted); font-size: .9rem; }
+        .connection { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); }
+        .connection::before {
+            content: "";
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #f0ad64;
+        }
+        .connection[data-online="true"]::before { background: #60d9a8; }
+
+        .map-wrap {
+            position: relative;
+            overflow: hidden;
+            height: clamp(240px, 42vw, 450px);
+            margin: 16px 0 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #121b26;
+        }
+
+        canvas { display: block; width: 100%; height: 100%; }
+        canvas[data-selectable="true"] { cursor: crosshair; }
+        .placeholder {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            color: var(--muted);
+            padding: 20px;
+            text-align: center;
+            pointer-events: none;
+        }
+
+        .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 0; padding: 0; list-style: none; }
+        .beacon { color: #67ddbb; }
+        .pin { color: #ffba68; }
+        details { margin-top: 16px; }
+        summary { cursor: pointer; }
+        #beacons { margin: 8px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
+        #beacons li { margin: 4px 0; }
+
+        .side { display: grid; align-content: start; gap: 16px; }
+        .side h2 { margin-bottom: 12px; }
+        .coordinates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 15px 0; }
+        label { display: grid; gap: 5px; font-size: .9rem; }
+        input, button {
+            min-height: 42px;
+            border-radius: 7px;
+            border: 1px solid var(--border);
+            font: inherit;
+        }
+        input { width: 100%; background: #151c26; padding: 8px 9px; color: inherit; }
+        button { padding: 8px 12px; cursor: pointer; font-weight: 600; color: inherit; background: #2a384a; }
+        button.primary { color: #0c1930; background: var(--accent); border-color: var(--accent); }
+        button:disabled { opacity: .43; cursor: default; }
+        :focus-visible { outline: 2px solid #a2c6ff; outline-offset: 3px; }
+        .actions { display: grid; gap: 8px; }
+        .phase { font-weight: 650; font-size: 1.06rem; }
+        .notice { margin-top: 8px; color: #ffba68; overflow-wrap: anywhere; }
+        #confirm { margin-top: 12px; }
+        #unlock { margin-bottom: 16px; }
+        #unlock form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+        #unlock label { flex: 1 1 210px; max-width: 400px; }
+
+        @media (max-width: 760px) {
+            main { padding: 16px; }
+            .grid { grid-template-columns: 1fr; }
+            .heading { margin-top: 24px; }
+        }
+    </style>
+    <script src="/missions.js" defer></script>
+</head>
+<body>
+<main>
+    <nav aria-label="Hauptnavigation">
+        <a href="/">Live</a>
+        <a href="/recordings">Aufnahmen</a>
+        <a href="/missions" aria-current="page">Missionen</a>
+    </nav>
+
+    <header class="heading">
+        <h1>Missionen</h1>
+        <p id="connection" class="connection" role="status">Zugangsschlüssel erforderlich</p>
+    </header>
+
+    <section class="card" id="unlock">
+        <form id="access-form">
+            <label for="access-token">Zugangsschlüssel der Basisstation
+                <input type="password" id="access-token" required autocomplete="off">
+            </label>
+            <button type="submit">Verbinden</button>
+        </form>
+    </section>
+
+    <div class="grid">
+        <section class="card" aria-labelledby="room-heading">
+            <div class="card-header">
+                <h2 id="room-heading">Raumplan</h2>
+                <p id="room-info" class="subtle"></p>
+            </div>
+            <div class="map-wrap">
+                <canvas id="map" aria-label="Draufsicht mit Raumgrenzen, Beacons und Zielpin"></canvas>
+                <p class="placeholder" id="map-placeholder">Warte auf Raumdaten von der Drohne.</p>
+            </div>
+            <ul class="legend subtle" aria-label="Legende">
+                <li><span class="beacon">●</span> Beacon</li>
+                <li><span class="pin">◆</span> Zielpin</li>
+            </ul>
+            <details id="beacon-details" hidden>
+                <summary>Beacon-Positionen</summary>
+                <ul id="beacons" class="subtle"></ul>
+            </details>
+        </section>
+
+        <div class="side">
+            <section class="card" aria-labelledby="target-heading">
+                <h2 id="target-heading">Ziel wählen</h2>
+                <p class="subtle">Setze den Pin im Raumplan und gib die Zielhöhe ein.</p>
+                <div class="coordinates">
+                    <label><span>X <span class="unit">m</span></span><input id="goal-x" type="number" min="0" step="any" disabled></label>
+                    <label><span>Y <span class="unit">m</span></span><input id="goal-y" type="number" min="0" step="any" disabled></label>
+                    <label><span>Z <span class="unit">m</span></span><input id="goal-z" type="number" min="0" step="any" disabled></label>
+                </div>
+                <div class="actions">
+                    <button class="primary" type="button" id="start" disabled>Mission starten</button>
+                    <button type="button" id="return" disabled>Zurück zum Startpunkt</button>
+                </div>
+            </section>
+
+            <section class="card" aria-labelledby="mission-heading">
+                <h2 id="mission-heading">Missionsstatus</h2>
+                <p id="phase" class="phase" role="status">Warte auf Verbindung</p>
+                <p id="notice" class="notice" role="status" hidden></p>
+                <button type="button" id="confirm" hidden>Ausgangszustand bestätigen</button>
+            </section>
+        </div>
+    </div>
+</main>
+</body>
+</html>
