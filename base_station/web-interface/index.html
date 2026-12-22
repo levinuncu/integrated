@@ -138,8 +138,9 @@
     </div>
 
     <div class="controls">
-        <button type="button" id="analyze">Letzte 15 Sekunden auswerten</button>
-        <p>Sendet die RGB-/Wärmebildansicht und ausgewählte AI Records an OpenRouter.</p>
+        <button type="button" id="analyze">15 Sekunden aus der Live-Aufzeichnung auswerten</button>
+        <p>Das Zeitfenster endet drei Sekunden vor Anfragestart. Sendet die RGB-/Wärmebildansicht und ausgewählte AI Records an OpenRouter.</p>
+        <p id="analysis-window"></p>
         <p id="analysis-status" role="status"></p>
         <progress id="analysis-progress" max="5" value="0" aria-label="Analyseschritte" hidden></progress>
         <img id="analysis-preview" alt="Bildansicht, die das Modell ausgewertet hat" hidden>
@@ -171,9 +172,17 @@
     const analysisPreview = document.getElementById("analysis-preview");
     const analysisReport = document.getElementById("analysis-report");
     const analysisProgress = document.getElementById("analysis-progress");
+    const analysisWindow = document.getElementById("analysis-window");
+
+    function showAnalysisWindow(window) {
+        const format = (ms) => new Date(ms).toLocaleString("de-DE");
+        analysisWindow.textContent =
+            `Ausgewerteter Zeitraum · ${format(window.start_ms)} bis ${format(window.end_ms)}`;
+    }
 
     analyzeButton.addEventListener("click", async () => {
         analyzeButton.disabled = true;
+        analysisWindow.textContent = "";
         analysisStatus.textContent = "Auswertung läuft …";
         analysisPreview.hidden = true;
         analysisPreview.removeAttribute("src");
@@ -181,6 +190,7 @@
         analysisProgress.hidden = false;
         analysisProgress.value = 0;
         const startedAt = performance.now();
+        const requestId = crypto.getRandomValues(new Uint32Array(4)).join("-");
         let polling = true;
         let statusTimer;
         async function pollStatus() {
@@ -190,7 +200,8 @@
                 });
                 if (!response.ok) throw new Error("Status unavailable");
                 const status = await response.json();
-                if (polling && status.state === "running") {
+                if (polling && status.state === "running" && status.request_id === requestId) {
+                    showAnalysisWindow(status.window);
                     const seconds = Math.floor((performance.now() - startedAt) / 1000);
                     analysisStatus.textContent = `Schritt ${status.step}/${status.total_steps}: ${status.message} · ${seconds} s`;
                     analysisProgress.value = Math.max(0, status.step - 1);
@@ -207,17 +218,19 @@
         try {
             const response = await fetch("/api/analyze", {
                 method: "POST",
-                headers: { "X-Analysis-Request": "1" },
+                headers: { "X-Analysis-Request": "1", "X-Analysis-Id": requestId },
                 signal: AbortSignal.timeout(70000),
             });
             const result = await response.json();
             polling = false;
+            if (result.window) showAnalysisWindow(result.window);
             if (!response.ok) {
                 analysisStatus.textContent = result.error ?? "Auswertung fehlgeschlagen.";
                 return;
             }
             const sources = result.image_sources.join(", ");
-            analysisStatus.textContent = `Analyse abgeschlossen · ${result.record_count} AI Records · Bilder: ${sources}`;
+            analysisStatus.textContent =
+                `Analyse abgeschlossen · ${result.record_count} AI Records · Bildstichprobe ca. ${new Date(result.image_requested_at).toLocaleTimeString("de-DE")} · ${sources}`;
             analysisPreview.src = result.image_preview;
             analysisPreview.hidden = false;
             analysisReport.textContent = result.report;
