@@ -363,12 +363,13 @@
     };
 
     let path = "drone";
-    let ranges = [];          // [{startMs, endMs}] from MediaMTX /list
+    let ranges = [];          // [{start, startMs, endMs}] from MediaMTX /list
     let records = [];         // all AI records, sorted by timestamp_ns
     let recordTimesMs = [];   // drone timestamps in ms, same order
     let maxGapMs = 600;       // how far a record may be from the video time
-    let clip = null;          // {path, startMs, durationS, blobUrl}
-    let loadController = null;
+    let clip = null;
+    let automaticStart = true;
+    let requestController = null;
 
     // ---------- Helpers ----------
 
@@ -400,7 +401,7 @@
         try {
             const stored = Number(localStorage.getItem("recordingOffsetS"));
             if (Number.isFinite(stored)) {
-                offsetInput.value = stored;
+                setOffset(stored);
             }
         } catch (_) {
             // Storage can be unavailable; the default offset is fine.
@@ -420,55 +421,58 @@
         offsetValue.textContent = `${Number(offsetInput.value).toFixed(2)} s`;
     }
 
+    function setOffset(seconds) {
+        offsetInput.min = Math.abs(seconds) > 5 ? Math.floor(seconds - 5) : -5;
+        offsetInput.max = Math.abs(seconds) > 5 ? Math.ceil(seconds + 5) : 5;
+        offsetInput.value = seconds;
+    }
+
     // ---------- Recording list ----------
 
-    async function refreshRanges() {
+    async function refreshRanges(signal) {
         availabilityText.textContent = "Lade Aufnahmeliste…";
 
-        try {
-            const response = await fetch(
-                `${PLAYBACK}/list?path=${encodeURIComponent(path)}`,
-                { cache: "no-store" }
-            );
-            const body = await response.json();
-
-            if (!response.ok || !Array.isArray(body)) {
-                ranges = [];
-            } else {
-                ranges = body
-                    .map((entry) => {
-                        const startMs = Date.parse(entry.start);
-                        return {
-                            startMs,
-                            endMs: startMs + Number(entry.duration) * 1000,
-                        };
-                    })
-                    .filter((r) => Number.isFinite(r.startMs) && r.endMs > r.startMs)
-                    .sort((a, b) => a.startMs - b.startMs);
+        const response = await fetch(
+            `${PLAYBACK}/list?path=${encodeURIComponent(path)}`,
+            { signal, cache: "no-store" }
+        );
+        let body = [];
+        if (response.ok) {
+            body = await response.json();
+        } else if (response.status !== 404) {
+            // MediaMTX reports a missing directory on a camera's first use as HTTP 400.
+            const missingDirectory = response.status === 400 &&
+                /^lstat .*: no such file or directory$/.test(
+                    (await response.json().catch(() => null))?.error
+                );
+            if (!missingDirectory) {
+                throw new Error(`HTTP ${response.status}`);
             }
-        } catch (error) {
-            console.error("Cannot load recording list:", error);
-            ranges = [];
+        }
+        signal.throwIfAborted();
+        if (!Array.isArray(body)) {
+            throw new Error("Ungültige Aufnahmeliste.");
         }
 
-        drawAvailability();
+        ranges = body
+            .map((entry) => {
+                const start = entry?.start;
+                const startMs = Date.parse(start);
+                return {
+                    start,
+                    startMs,
+                    endMs: startMs + Number(entry?.duration) * 1000,
+                };
+            })
+            .filter((r) => Number.isFinite(r.endMs) && r.endMs > r.startMs)
+            .sort((a, b) => a.startMs - b.startMs);
 
-        if (ranges.length === 0) {
-            availabilityText.textContent =
-                "Noch keine Aufnahmen für diese Kamera vorhanden.";
-            return;
-        }
-
-        availabilityText.textContent = ranges
-            .map((r) =>
+        availabilityText.textContent = ranges.length
+            ? ranges.map((r) =>
                 `${formatTime(r.startMs, false)} – ${formatTime(r.endMs, false)} ` +
                 `(${formatDuration((r.endMs - r.startMs) / 1000)})`
-            )
-            .join(" · ");
-
-        if (!startInput.value) {
-            selectLastMinutes(Number(durationSelect.value) / 60);
-        }
+            ).join(" · ")
+            : "Noch keine Aufnahmen für diese Kamera vorhanden.";
     }
 
     function drawAvailability(selection = null) {
@@ -500,146 +504,176 @@
         }
     }
 
-    function selectLastMinutes(minutes) {
-        if (ranges.length === 0) {
-            return;
-        }
-
-        const last = ranges[ranges.length - 1];
-        const durationMs = Math.min(minutes * 60_000, last.endMs - last.startMs);
-        const startMs = last.endMs - durationMs;
-
-        startInput.value = formatTime(startMs, false);
-        selectDuration(durationMs / 1000);
-        drawAvailability({ startMs, endMs: last.endMs });
-    }
-
-    function selectDuration(seconds) {
-        let option = [...durationSelect.options]
-            .find((o) => Math.abs(Number(o.value) - seconds) < 0.5);
-
-        if (!option) {
-            durationSelect.querySelectorAll("option[data-custom]")
-                .forEach((o) => o.remove());
-            option = new Option(formatDuration(seconds), String(seconds));
-            option.dataset.custom = "true";
-            durationSelect.add(option);
-        }
-        durationSelect.value = option.value;
-    }
-
-    // Resolve the time input (local time of day) to an absolute range
-    // inside one continuous recording.
     function resolveSelection() {
-        if (ranges.length === 0 || !startInput.value) {
-            return null;
+        if (ranges.length === 0) {
+            return { error: "Keine Aufnahme verfügbar." };
         }
 
+        const requestedDurationS = Number(durationSelect.value);
+        const last = ranges[ranges.length - 1];
+        if (automaticStart) {
+            const startMs = Math.max(last.startMs, Math.floor(last.endMs - requestedDurationS * 1000));
+            return clipSelection(last, startMs, requestedDurationS);
+        }
+        if (!startInput.value) {
+            return { error: "Bitte eine Startzeit wählen." };
+        }
+
+        // The time field contains local time of day, with second precision.
         const [h, m, s = 0] = startInput.value.split(":").map(Number);
-        const reference = new Date(ranges[ranges.length - 1].endMs);
-        const candidate = new Date(reference);
+        const candidate = new Date(last.endMs);
         candidate.setHours(h, m, s, 0);
 
-        // A time later than the newest recording belongs to the previous day.
-        if (candidate.getTime() > reference.getTime() + 1000) {
+        if (candidate.getTime() > last.endMs) {
             candidate.setDate(candidate.getDate() - 1);
         }
 
-        let startMs = candidate.getTime();
-        const durationMs = Number(durationSelect.value) * 1000;
+        const startMs = candidate.getTime();
+        const range = ranges.find((r) => startMs >= r.startMs && startMs < r.endMs)
+            ?? ranges.find((r) => Math.floor(r.startMs / 1000) * 1000 === startMs);
+        return range
+            ? clipSelection(range, Math.max(startMs, range.startMs), requestedDurationS)
+            : { error: "Zum gewählten Startzeitpunkt gibt es keine Aufnahme." };
+    }
 
-        const range = ranges.find(
-            (r) => startMs >= r.startMs - 1000 && startMs < r.endMs
-        );
-
-        if (!range) {
-            return { error: "Zum gewählten Startzeitpunkt gibt es keine Aufnahme." };
-        }
-
-        startMs = Math.max(startMs, range.startMs);
-        const endMs = Math.min(startMs + durationMs, range.endMs);
-
+    function clipSelection(range, startMs, requestedDurationS) {
+        const endMs = Math.min(startMs + requestedDurationS * 1000, range.endMs);
         return {
             startMs,
+            endMs,
+            // MediaMTX can report sub-millisecond segment boundaries.
+            start: startMs === range.startMs ? range.start : new Date(startMs).toISOString(),
             durationS: (endMs - startMs) / 1000,
-            truncated: endMs < startMs + durationMs - 500,
+            requestedDurationS,
         };
+    }
+
+    function updateSelection() {
+        const selection = resolveSelection();
+        if (automaticStart) {
+            startInput.value = selection.error ? "" : formatTime(selection.startMs, false);
+        }
+        drawAvailability(selection.error ? null : selection);
+        return selection;
     }
 
     // ---------- Loading video + AI results ----------
 
-    async function loadClip() {
-        const selection = resolveSelection();
+    async function updateRecordings({ load = false, durationS = null } = {}) {
+        requestController?.abort();
+        const controller = new AbortController();
+        requestController = controller;
+        const { signal } = controller;
 
-        if (!selection) {
-            loadText.textContent = "Keine Aufnahme verfügbar.";
-            return;
+        if (durationS !== null) {
+            durationSelect.value = String(durationS);
+            automaticStart = true;
+        } else if (startInput.value) {
+            automaticStart = false;
         }
-        if (selection.error) {
-            loadText.textContent = selection.error;
-            return;
+        const wasLoading = !progress.hidden;
+        loadButton.disabled = load;
+        progress.hidden = !load;
+        if (load) {
+            loadText.textContent = "Lade Aufnahmeliste…";
+        } else if (wasLoading) {
+            loadText.textContent = "";
         }
 
-        loadController?.abort();
-        loadController = new AbortController();
-
-        const url =
-            `${PLAYBACK}/get?path=${encodeURIComponent(path)}` +
-            `&start=${encodeURIComponent(new Date(selection.startMs).toISOString())}` +
-            `&duration=${selection.durationS.toFixed(3)}` +
-            "&format=mp4";
-
-        drawAvailability({
-            startMs: selection.startMs,
-            endMs: selection.startMs + selection.durationS * 1000,
-        });
-
-        loadButton.disabled = true;
-        progress.hidden = false;
-        progress.removeAttribute("value");
-        loadText.textContent = "Lade Video…";
-
+        let listLoaded = false;
         try {
-            const [blob] = await Promise.all([
-                fetchWithProgress(url, loadController.signal),
-                loadRecords(),
-            ]);
-
-            if (clip?.blobUrl) {
-                URL.revokeObjectURL(clip.blobUrl);
+            await refreshRanges(signal);
+            signal.throwIfAborted();
+            listLoaded = true;
+            const selection = updateSelection();
+            if (!load) {
+                return;
             }
-
-            clip = {
-                path,
-                startMs: selection.startMs,
-                durationS: selection.durationS,
-                blobUrl: URL.createObjectURL(blob),
-            };
-
-            video.src = clip.blobUrl;
-            empty.hidden = true;
-
-            downloadVideo.href = clip.blobUrl;
-            downloadVideo.download = `${path}_${fileStamp(clip.startMs)}.mp4`;
-            downloadVideo.setAttribute("aria-disabled", "false");
-            downloadJson.disabled = false;
-
-            const size = (blob.size / 1_000_000).toFixed(1);
-            loadText.textContent =
-                `${formatTime(clip.startMs, false)}, ${formatDuration(clip.durationS)}, ` +
-                `${size} MB, ${countClipRecords()} KI-Ergebnisse` +
-                (selection.truncated ? " (gekürzt: Aufnahme endet früher)" : "");
-
-            video.play().catch(() => {});
+            if (selection.error) {
+                loadText.textContent = selection.error;
+                return;
+            }
+            await loadClip(selection, signal);
         } catch (error) {
-            if (error.name !== "AbortError") {
-                console.error(error);
+            if (signal.aborted) {
+                return;
+            }
+            console.error(error);
+            if (!listLoaded) {
+                ranges = [];
+                updateSelection();
+                availabilityText.textContent =
+                    `Aufnahmeliste konnte nicht geladen werden: ${error.message}`;
+            }
+            if (load) {
                 loadText.textContent = `Fehler beim Laden: ${error.message}`;
             }
         } finally {
-            loadButton.disabled = false;
-            progress.hidden = true;
+            controller.abort();
+            if (requestController === controller) {
+                requestController = null;
+                loadButton.disabled = false;
+                progress.hidden = true;
+            }
         }
+    }
+
+    async function loadClip(selection, signal) {
+        const url =
+            `${PLAYBACK}/get?path=${encodeURIComponent(path)}` +
+            `&start=${encodeURIComponent(selection.start)}` +
+            `&duration=${selection.durationS}` +
+            "&format=mp4";
+
+        loadText.textContent = "Lade Video…";
+        const [blob, parsedRecords] = await Promise.all([
+            fetchWithProgress(url, signal),
+            loadRecords(signal),
+        ]);
+        signal.throwIfAborted();
+        if (blob.size === 0) {
+            throw new Error("MediaMTX hat kein Video geliefert.");
+        }
+
+        clearClip();
+        clip = {
+            path,
+            startMs: selection.startMs,
+            durationS: selection.durationS,
+            requestedDurationS: selection.requestedDurationS,
+            listedDurationS: selection.durationS,
+            size: blob.size,
+            blobUrl: URL.createObjectURL(blob),
+        };
+        records = parsedRecords;
+        recordTimesMs = records.map((r) => r.timestamp_ns / 1e6);
+        maxGapMs = estimateMaxGap();
+        updateClockHint();
+        loadText.textContent = "Öffne Video…";
+        video.src = clip.blobUrl;
+    }
+
+    function clearClip() {
+        if (clip) {
+            const { blobUrl } = clip;
+            clip = null;
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+            URL.revokeObjectURL(blobUrl);
+        }
+        empty.hidden = false;
+        player.style.aspectRatio = "";
+        downloadVideo.removeAttribute("href");
+        downloadVideo.setAttribute("aria-disabled", "true");
+        downloadJson.disabled = true;
+        records = [];
+        recordTimesMs = [];
+        updateClockHint();
+        status.clock.textContent = "Zeit: –";
+        updateStatus(null);
+        drawOverlay(null);
+        drawTimeline();
     }
 
     // MediaMTX streams the MP4 without range support, so the whole clip
@@ -663,6 +697,7 @@
 
         for (;;) {
             const { done, value } = await reader.read();
+            signal.throwIfAborted();
             if (done) {
                 break;
             }
@@ -675,9 +710,9 @@
         return new Blob(chunks, { type: "video/mp4" });
     }
 
-    async function loadRecords() {
+    async function loadRecords(signal) {
         try {
-            const response = await fetch(RECORDS_URL, { cache: "no-store" });
+            const response = await fetch(RECORDS_URL, { signal, cache: "no-store" });
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status}`);
             }
@@ -698,16 +733,12 @@
             }
 
             parsed.sort((a, b) => a.timestamp_ns - b.timestamp_ns);
-            records = parsed;
-            recordTimesMs = parsed.map((r) => r.timestamp_ns / 1e6);
+            return parsed;
         } catch (error) {
+            signal.throwIfAborted();
             console.error("Cannot load AI results:", error);
-            records = [];
-            recordTimesMs = [];
+            return [];
         }
-
-        maxGapMs = estimateMaxGap();
-        updateClockHint();
     }
 
     // Boxes stay visible for 1.5 AI frame intervals (at least 500 ms).
@@ -735,6 +766,8 @@
             .sort((a, b) => a - b);
 
         offsetAuto.hidden = true;
+        clockHint.textContent = "Verschiebt die KI-Ergebnisse gegenüber dem Video " +
+            "(positiv = Boxen erscheinen später).";
 
         if (deltas.length < 5) {
             return;
@@ -744,21 +777,15 @@
         const estimate = deltas[Math.floor(deltas.length * 0.1)];
 
         if (Math.abs(estimate) > 1) {
-            clockHint.innerHTML = "";
             const text = document.createElement("span");
             text.className = "warning";
             text.textContent =
                 `Uhren von Drohne und Basisstation weichen ca. ` +
                 `${estimate.toFixed(1)} s voneinander ab (inkl. Übertragungszeit).`;
-            clockHint.append(text);
+            clockHint.replaceChildren(text);
             offsetAuto.hidden = false;
             offsetAuto.onclick = () => {
-                offsetInput.value = Math.max(-5, Math.min(5, estimate)).toFixed(2);
-                if (Math.abs(estimate) > 5) {
-                    offsetInput.min = Math.floor(estimate - 5);
-                    offsetInput.max = Math.ceil(estimate + 5);
-                    offsetInput.value = estimate.toFixed(2);
-                }
+                setOffset(estimate);
                 onOffsetChange();
             };
         }
@@ -768,9 +795,8 @@
         if (!clip) {
             return [0, 0];
         }
-        const from = clip.startMs - offsetMs() - maxGapMs;
-        const to = clip.startMs + clip.durationS * 1000 - offsetMs() + maxGapMs;
-        return [lowerBound(from), lowerBound(to)];
+        const from = clip.startMs - offsetMs();
+        return [lowerBound(from), lowerBound(from + clip.durationS * 1000)];
     }
 
     function countClipRecords() {
@@ -1073,10 +1099,13 @@
     }
 
     function seekFromTimeline(event) {
-        if (!clip) {
+        if (!clip || video.readyState === 0) {
             return;
         }
         const rect = timeline.getBoundingClientRect();
+        if (rect.width === 0) {
+            return;
+        }
         const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
         video.currentTime = fraction * clip.durationS;
     }
@@ -1105,6 +1134,9 @@
         updateOffsetLabel();
         storeOffset();
         render();
+        if (!downloadJson.disabled && !requestController) {
+            showClipSummary();
+        }
     }
 
     // ---------- Downloads ----------
@@ -1115,11 +1147,7 @@
         }
 
         const [from, to] = clipRecordRange();
-        const startMs = clip.startMs - offsetMs();
-        const endMs = startMs + clip.durationS * 1000;
-        const selected = records
-            .slice(from, to)
-            .filter((r) => r.timestamp_ns / 1e6 >= startMs && r.timestamp_ns / 1e6 <= endMs);
+        const selected = records.slice(from, to);
 
         const payload = {
             camera_path: clip.path,
@@ -1140,43 +1168,86 @@
 
     // ---------- Events ----------
 
+    function showClipSummary() {
+        const size = (clip.size / 1_000_000).toFixed(1);
+        const availableDurationS = Math.min(clip.durationS, clip.listedDurationS);
+        const shortened = clip.requestedDurationS - availableDurationS > 0.5;
+        loadText.textContent =
+            `${formatTime(clip.startMs, false)}, ${formatDuration(clip.durationS)}, ` +
+            `${size} MB, ${countClipRecords()} KI-Ergebnisse` +
+            (shortened ? " (nur der verfügbare Abschnitt)" : "");
+    }
+
     document.querySelectorAll("#camera-select button").forEach((button) => {
         button.addEventListener("click", () => {
+            if (path === button.dataset.path) {
+                return;
+            }
             document.querySelectorAll("#camera-select button")
                 .forEach((b) => b.classList.toggle("selected", b === button));
             path = button.dataset.path;
+            ranges = [];
+            automaticStart = true;
             startInput.value = "";
-            refreshRanges();
+            loadText.textContent = "";
+            clearClip();
+            drawAvailability();
+            updateRecordings();
         });
     });
 
     document.querySelectorAll("button[data-minutes]").forEach((button) => {
-        button.addEventListener("click", async () => {
-            await refreshRanges();
-            selectLastMinutes(Number(button.dataset.minutes));
-            loadClip();
-        });
+        button.addEventListener("click", () =>
+            updateRecordings({ load: true, durationS: Number(button.dataset.minutes) * 60 })
+        );
     });
 
-    document.getElementById("refresh").addEventListener("click", refreshRanges);
-    loadButton.addEventListener("click", loadClip);
+    startInput.addEventListener("input", () => {
+        automaticStart = false;
+        updateSelection();
+    });
+    durationSelect.addEventListener("change", () => {
+        automaticStart = automaticStart && !startInput.value;
+        updateSelection();
+    });
+    document.getElementById("refresh").addEventListener("click", () => updateRecordings());
+    loadButton.addEventListener("click", () => updateRecordings({ load: true }));
     downloadJson.addEventListener("click", downloadRecords);
 
     offsetInput.addEventListener("input", onOffsetChange);
     document.getElementById("offset-reset").addEventListener("click", () => {
-        offsetInput.min = -5;
-        offsetInput.max = 5;
-        offsetInput.value = 0;
+        setOffset(0);
         onOffsetChange();
     });
 
     showBoxes.addEventListener("change", () => render());
 
     video.addEventListener("loadedmetadata", () => {
+        if (!clip || !Number.isFinite(video.duration) || video.duration <= 0) {
+            return;
+        }
+        clip.durationS = video.duration;
         if (video.videoWidth > 0 && video.videoHeight > 0) {
             player.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
         }
+        empty.hidden = true;
+        downloadVideo.href = clip.blobUrl;
+        downloadVideo.download = `${clip.path}_${fileStamp(clip.startMs)}.mp4`;
+        downloadVideo.setAttribute("aria-disabled", "false");
+        downloadJson.disabled = false;
+        if (loadText.textContent === "Öffne Video…") {
+            showClipSummary();
+        }
         render();
+        video.play().catch(() => {});
+    });
+    video.addEventListener("error", () => {
+        if (clip && video.error) {
+            clearClip();
+            if (!requestController || loadText.textContent === "Öffne Video…") {
+                loadText.textContent = "Das Video konnte nicht abgespielt werden.";
+            }
+        }
     });
     video.addEventListener("seeked", () => render());
     video.addEventListener("timeupdate", () => {
@@ -1196,7 +1267,7 @@
             seekFromTimeline(event);
         }
     });
-    timeline.addEventListener("pointerup", () => {
+    timeline.addEventListener("lostpointercapture", () => {
         dragging = false;
     });
 
@@ -1204,7 +1275,7 @@
 
     loadStoredOffset();
     startRenderLoop();
-    refreshRanges();
+    updateRecordings();
     drawTimeline();
 </script>
 </body>
