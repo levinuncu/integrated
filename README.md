@@ -145,8 +145,9 @@ keeps its state in memory until the base station service restarts.
 The demo transports a map ID and 2D coordinates for the outbound goal. Simay's
 pathfinding program will remember the drone's position at the start of the
 mission. Return uses that position and carries only the mission ID.
-The room-plan format, coordinate frame, and interface to the pathfinding
-program remain to be agreed with Simay's group.
+The [local navigation protocol proposal](docs/simay-navigation-protocol.md)
+describes the planned interface for 3D room and beacon data and the mission
+messages exchanged with Simay's program on the Pi.
 
 ## AI Frame Rate
 
