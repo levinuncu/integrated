@@ -98,6 +98,56 @@ Startup, analysis steps, snapshot failures and completion/error messages appear 
 docker compose -f base_station/compose.yaml logs -f analysis
 ```
 
+## Mission Communication Demo
+
+The base station holds one mission at a time. The drone polls the base station
+for commands and reports simulated progress. The two demo services can run
+without cameras or flight hardware. Set the same `MISSION_DEMO_TOKEN` on both
+machines and set `BASE_STATION_IP` to the base station's test-network address.
+
+```sh
+# On the base station, bind to its address on the test network.
+MISSION_DEMO_BIND="$BASE_STATION_IP" docker compose -f base_station/compose.yaml up --build mission-demo
+
+# On the drone, point to that same base station address.
+MISSION_DEMO_URL="http://${BASE_STATION_IP}:8010" docker compose -f drone/compose.yaml up --build mission-demo
+```
+
+The host port defaults to `8010` and is configurable on the base station via
+`MISSION_DEMO_PORT`. It binds to loopback by default. Use the HTTP demo on the
+test network.
+
+From a terminal on the base station, set `MISSION_DEMO_URL` to the same URL
+used by the drone and run:
+
+```sh
+mission_id=$(uuidgen)
+curl -fsS -H "Authorization: Bearer ${MISSION_DEMO_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d "{\"mission_id\":\"${mission_id}\",\"goal\":{\"map_id\":\"test-room\",\"x\":1.5,\"y\":2.0}}" \
+  "${MISSION_DEMO_URL}/mission/start"
+
+curl -fsS -H "Authorization: Bearer ${MISSION_DEMO_TOKEN}" "${MISSION_DEMO_URL}/mission"
+
+# When GET /mission shows "arrived", request the return.
+curl -fsS -H "Authorization: Bearer ${MISSION_DEMO_TOKEN}" \
+  -H 'Content-Type: application/json' -d "{\"mission_id\":\"${mission_id}\"}" \
+  "${MISSION_DEMO_URL}/mission/return"
+```
+
+The command states are `start_requested` and `return_requested`. The drone
+reports `started`, `arrived`, `returning`, and `home` to
+`POST /mission/events`, with the same mission ID. The corresponding status
+after `started` is `flying`. A return request before `arrived` gets HTTP 409.
+Use the same mission ID for retries and a fresh ID for a new mission. The demo
+keeps its state in memory until the base station service restarts.
+
+The demo transports a map ID and 2D coordinates for the outbound goal. Simay's
+pathfinding program will remember the drone's position at the start of the
+mission. Return uses that position and carries only the mission ID.
+The room-plan format, coordinate frame, and interface to the pathfinding
+program remain to be agreed with Simay's group.
+
 ## AI Frame Rate
 
 Set `AI_FPS` in `drone/compose.yaml` (default: 4). It controls how many frames per

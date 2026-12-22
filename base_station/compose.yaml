@@ -1,4 +1,12 @@
 services:
+  mission-demo:
+    profiles: [mission-demo]
+    build: ./mission-demo
+    ports:
+      - "${MISSION_DEMO_BIND:-127.0.0.1}:${MISSION_DEMO_PORT:-8010}:8010/tcp"
+    environment:
+      MISSION_DEMO_TOKEN: ${MISSION_DEMO_TOKEN:-}
+
   video-receiver:
     build:
       context: ./video-receiver

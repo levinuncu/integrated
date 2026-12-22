@@ -1,4 +1,13 @@
 services:
+  mission-demo:
+    profiles: [mission-demo]
+    build: ./mission-demo
+    environment:
+      MISSION_DEMO_URL: ${MISSION_DEMO_URL:-http://host.docker.internal:8010}
+      MISSION_DEMO_TOKEN: ${MISSION_DEMO_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
   camera-pipeline:
     build:
       context: ./camera-pipeline
